@@ -13,6 +13,7 @@ const openPr = (number: number, title: string) => ({ number, title, headRefName:
 async function drawn(items: object[], prs: object[] = []) {
   const pane = await paneHarness({ files: { "/repo/board.json": JSON.stringify({ items }) }, run: liveRun({ prs }) })
   await pane.start()
+  byKey(await pane.render(), "wait-open")?.props.onPress()
   return { tree: await pane.render(), calls: pane.state.calls, pane }
 }
 
@@ -87,7 +88,7 @@ test("원인이 많으면 많이 막는 순서로 세 줄만 보이고 나머지
 
 test("대기 항목이 없어도 진행 중 항목이 함께 기다리는 원인은 대기 묶음에 보이고, 함께 기다리는 원인이 없으면 줄이 없다", async () => {
   const shared = await drawn([item("a", "doing", ["1. [wait: 2026-11-30 09:00]"]), item("b", "doing", ["1. [wait: 2026-11-30 09:00]"])])
-  assert.match(textOf(byKey(shared.tree, "section-wait")), /^대기 {2}02026-11-30 09:00 을 기다리는 항목 2개$/)
+  assert.match(textOf(byKey(shared.tree, "section-wait")), /^대기 {2}0  접기2026-11-30 09:00 을 기다리는 항목 2개$/)
   const alone = await drawn([item("a", "doing", ["1. [wait: 디자인]"])])
   assert.equal(byKey(alone.tree, "section-wait"), undefined)
   assert.deepEqual(groupTexts((await drawn([item("a", "wait", ["1. [wait: 디자인]"])])).tree), [])

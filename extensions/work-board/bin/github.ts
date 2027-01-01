@@ -13,7 +13,7 @@ import { isAbsolute, join } from "node:path"
 // 창은 register.js 의 PR_LIMIT 로 목록이 잘렸는지 판정한다. 두 값이 같은지는 tests/github.spec.ts 가 본다
 export const PR_LIMIT = 100
 // headRefOid 는 독립 검증과 고치라고 보낸 기록이 지금 커밋의 것인지, updatedAt 은 얼마나 오래 손대지 않았는지 볼 때 쓴다
-export const PR_FIELDS = "number,title,isDraft,mergeStateStatus,headRefName,headRefOid,updatedAt,statusCheckRollup,author,reviewDecision"
+export const PR_FIELDS = "number,title,isDraft,mergeStateStatus,headRefName,headRefOid,updatedAt,url,statusCheckRollup,author,reviewDecision"
 export const PR_ARGS = ["pr", "list", "--state", "open", "--limit", String(PR_LIMIT), "--json", PR_FIELDS]
 export const URL_ARGS = ["repo", "view", "--json", "url", "--jq", ".url"]
 

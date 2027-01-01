@@ -1,8 +1,8 @@
 // 창마다 하나씩 만든다. 화면에는 저장소 키와 카드의 불투명한 식별자만 남긴다.
-export type Choice = { key: string; version: string; label: string; main: boolean; readable: boolean; approvalScope: string | null }
+export type Choice = { key: string; version: string; label: string; main: boolean; readable: boolean; approvalScope: string | null; preferred?: boolean }
 export type SelectionError = "missing" | "changed" | "denied" | "unavailable"
 type Failure = { ok: false; kind: SelectionError }
-type List = { ok: true; repos: Choice[] } | Failure
+type List = { ok: true; repos: Choice[]; generation?: string | null } | Failure
 export type Submission = Ref & { id: string; body: string }
 type Ref = Pick<Choice, "key" | "version">
 export type Card = { kind: "approval"; id: string; version: number } | { kind: "question"; origin: string; id: string; version: number }
@@ -29,6 +29,15 @@ export function boardWindow<T>() {
   let closed = false
   let ready = false
   let lost = false
+  let generation: string | null | undefined
+
+  function workspaceChanged() {
+    listing++
+    generation = undefined
+    choices = []
+    lost = false
+    reset()
+  }
 
   function cardKey(card: Card) {
     return JSON.stringify([card.kind, card.kind === "question" ? card.origin : selected?.approvalScope, card.id, card.version])
@@ -65,11 +74,15 @@ export function boardWindow<T>() {
       reset(selected, result.kind)
       return
     }
+    if (generation !== result.generation) workspaceChanged()
+    generation = result.generation
     choices = result.repos
     const same = choices.find((row) => row.key === selected?.key)
     if (selected && !same) lost = true
     if (lost) return reset(undefined, "missing")
-    const next = same ?? (choices.length === 1 ? choices[0] : undefined)
+    // 작업 공간을 모르는 호스트의 단일 후보 규칙은 Orca에 적용하지 않는다.
+    const preferred = choices.filter((row) => row.preferred && row.main && row.readable)
+    const next = same ?? (preferred.length === 1 ? preferred[0] : !("generation" in result) && choices.length === 1 ? choices[0] : undefined)
     if (error || next?.key !== selected?.key || next?.version !== selected?.version || next?.readable !== selected?.readable || next?.approvalScope !== selected?.approvalScope) reset(next)
     else selected = next
   }
@@ -252,5 +265,5 @@ export function boardWindow<T>() {
     reset()
   }
 
-  return { state, select, refresh, reconnect, read, draft, settle, close }
+  return { state, select, refresh, reconnect, workspaceChanged, read, draft, settle, close }
 }

@@ -44,6 +44,7 @@ test("창과 공통 조회가 같은 재전송을 묶고 내부 질문은 답 �
     run: async (args) => (args.includes("check") || args.includes("inbox") ? { stdout: await run(args) } : live(args)),
   })
   await pane.start()
+  byKey(await pane.render(), "decide-open")!.props.onPress()
   const tree = await openItem(pane, "job")
   assert.match(textOf(tree), /답 기다림/)
   assert.doesNotMatch(textOf(tree), /내부 확인|첫 줄|둘째 줄|이전/)
@@ -94,6 +95,7 @@ test("창이 수동 결정에서 참고와 끝낸 줄을 빼고 승인 카드가
     run: (args) => (args.includes("check") ? { stdout: JSON.stringify({ messages: [] }) } : liveRun({})(args)),
   })
   await pane.start()
+  byKey(await pane.render(), "decide-open")!.props.onPress()
   const tree = await pane.render()
   const decisions = textOf(byKey(tree, "live-decide"))
   assert.match(statusLine([item], { openApprovals: [card] }), /결정 필요 1/)
@@ -114,6 +116,7 @@ for (const hasCard of [true, false]) {
       run: (args) => (args.includes("check") ? { stdout: JSON.stringify({ messages: [] }) } : liveRun({})(args)),
     })
     await pane.start()
+    byKey(await pane.render(), "decide-open")!.props.onPress()
     for (const tree of [await pane.render(), await openItem(pane, "job"), await openItem(pane, "job")]) {
       const decisions = textOf(byKey(tree, "live-decide")).replaceAll("\u00a0", " ")
       assert.match(decisions, /1\/3/)

@@ -1,3 +1,4 @@
+import { workspaceMonitor, workspaceRoot } from "../../../../../extensions/orca-work-board/src/workspace.ts"
 import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 import { withRun } from "../proc.ts"
 import assert from "node:assert/strict"
@@ -304,4 +305,59 @@ test("직접 등록한 선택만 앞뒤로 검사하고 다른 선택과 별칭,
   )
   paths = [a, b]
   assert.deepEqual(await api.query(first, async () => assert.fail()), { ok: false, kind: "missing" })
+})
+
+test("연결된 작업 트리의 원본만 기본 선택하고 원격, 모호한 ID와 메인 없는 동명 저장소는 건너뛴다", async (t) => {
+  const { a, b, api } = fixture(t)
+  const alias = join(a, "alias")
+  linkedWorktree(a, alias)
+  const row = { id: "one", hostId: "local", path: alias }
+  const other = { ...row, id: "two", path: b }
+  const list = { workspaces: [row, other], truncated: false }
+  assert.equal(workspaceRoot("one", list), a)
+  assert.equal(workspaceRoot("one", { ...list, truncated: true }), null)
+  assert.equal(workspaceRoot("one", { ...list, workspaces: [row, row] }), null)
+  assert.equal(workspaceRoot("one", { ...list, workspaces: [{ ...row, hostId: "ssh:remote" }] }), null)
+  for (const id of ["one", "two", "unknown"]) {
+    const current = await api.list(undefined, workspaceRoot(id, list))
+    assert.ok(current.ok)
+    assert.deepEqual(
+      current.repos.filter((repo) => repo.preferred).map((repo) => repo.label),
+      id === "one" ? ["예제 1"] : [],
+    )
+    assert.ok(!JSON.stringify(current).includes(a))
+  }
+})
+
+test("같은 공간의 이름 변경을 무시하고 전환 중 조회와 왕복 전 발송, 권한 철회 뒤 클릭을 막는다", async (t) => {
+  const { a, b } = fixture(t)
+  let id = "one"
+  let denied = false
+  let changes = 0
+  const monitor = workspaceMonitor(
+    async () => {
+      if (denied) throw new Error("권한 철회")
+      return { workspaceId: id }
+    },
+    async () => ({ workspaces: [{ id, path: id === "one" ? a : b, hostId: "local" }], truncated: false }),
+    () => changes++,
+  )
+  const old = await monitor.inspect()
+  assert.ok(old)
+  monitor.focus({ workspaceId: id })
+  assert.equal(await monitor.current(old), true)
+  const late = monitor.current(old)
+  id = "two"
+  monitor.focus({ workspaceId: id })
+  assert.equal(await late, false)
+  assert.equal((await monitor.inspect())?.root, b)
+  id = "one"
+  monitor.focus({ workspaceId: id })
+  const back = await monitor.inspect()
+  assert.ok(back)
+  assert.notEqual(old.generation, back.generation)
+  assert.equal(await monitor.current(old), false)
+  denied = true
+  assert.equal(await monitor.current(back), false)
+  assert.equal(changes, 3)
 })

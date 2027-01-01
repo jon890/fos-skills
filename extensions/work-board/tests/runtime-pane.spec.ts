@@ -32,6 +32,7 @@ async function windowFor(command, entries: object[] = [], preview = { canApprove
   })
   await pane.start()
   await pane.open()
+  byKey(await pane.render(), "decide-open")!.props.onPress()
   return pane
 }
 
@@ -105,7 +106,10 @@ test("운영 쓰기는 변경 전후를 보이고 같은 클릭의 재전송과 
   const pane = await windowFor(snapshot, [real])
   const presses = () => pane.state.calls.filter((a) => a.includes("press"))
   const approve = async () => byKey(await pane.render(), "approval:p:1:approve")!.props.onPress
-  assert.match(textOf(await pane.render()), /변경 전\n옛 글\n변경 후\n새 글/)
+  assert.doesNotMatch(textOf(await pane.render()), /옛 글|변경 전/)
+  await byKey(await pane.render(), "approval:p:1:open")!.props.onPress()
+  assert.match(textOf(await pane.render("work-board-report")), /변경 전.*옛 글.*변경 후.*새 글/)
+  assert.equal(presses().length, 0)
   const first = await approve()
   first(person)
   first(person)
@@ -239,6 +243,7 @@ test("시작 훅을 거치지 않고 승인 대기 없이 열어도 터미널을
     },
   })
   await pane.open()
+  byKey(await pane.render(), "decide-open")!.props.onPress()
   assert.ok(pane.state.calls.some((a) => a.includes("self")))
   const tree = await pane.render()
   assert.ok(byKey(tree, "new-task-repo"))

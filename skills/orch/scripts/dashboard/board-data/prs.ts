@@ -119,5 +119,5 @@ export function pulls(target: Target, items: Item[]) {
     }
   } while (cursor !== null || numbers.length)
   const data = sortPullRequests(result.values(), (row) => row).map((row) => row.publicRow)
-  return { data, open: [...result.values()].filter((row) => row.publicRow.state === "OPEN").map((row) => row.parsed), partial: partial || data.some((row) => row.ci === "일부 검사 누락") }
+  return { repo, data, open: [...result.values()].filter((row) => row.publicRow.state === "OPEN").map((row) => row.parsed), partial: partial || data.some((row) => row.ci === "일부 검사 누락") }
 }

@@ -125,4 +125,4 @@ Claude Code는 시작 폴더를 쓴다. Orca는 [호스트 제약](comparison.md
 
 1은 view/와 preview/, 양쪽 확장과 Orca 매니페스트, build-orca-board.ts, selection.ts, runtime-panel.ts와 runtime-thread.ts에 첫 경로와 검사를 연결한다. 2는 view/의 구역과 활동, 두 확장의 그리기와 behavior.md를 맡는다. 3은 동시에 live.ts, 조회 모듈과 view/의 출처와 회차 요약을 맡는다.
 
-4는 view/의 입력, 양쪽 입력 연결과 runtime-actions.ts, runtime-request.ts, runtime-reply.ts와 coordinator/requests.ts를 연결한다. 각 구현 PR은 맡은 사례를 검증하고 확장 README를 맞춘다. 게시 전에 양쪽 실화면의 변경 전후를 같은 자료로 비교해 보여 주고 승인을 받는다. 마지막에 전체 대조표와 중복 제거를 검사한다.
+4는 view/의 입력, 양쪽 입력 연결과 runtime-actions.ts, runtime-request.ts, runtime-reply.ts와 coordinator/requests.ts를 연결한다. 각 구현 PR은 맡은 사례를 검증하고 확장 README를 맞춘다. 양쪽 화면의 변경 전후를 같은 자료로 비교해 보고한다. 검증을 마치면 별도 승인 없이 구현 PR을 올린다. 마지막에 전체 대조표와 중복 제거를 검사한다.

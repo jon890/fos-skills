@@ -81,7 +81,7 @@ export function runtimeRepos(source: Source = fresh, fixedRoot?: string, binding
     return next
   }
 
-  async function list(signal?: AbortSignal): Promise<{ ok: true; repos: Choice[] } | Failure> {
+  async function list(signal?: AbortSignal, workspaceRoot?: string | null): Promise<{ ok: true; repos: Choice[] } | Failure> {
     const result = await snapshot(signal)
     if (!result) return { ok: false, kind: "unavailable" }
     const repos = result.choices.map((choice) => {
@@ -93,7 +93,7 @@ export function runtimeRepos(source: Source = fresh, fixedRoot?: string, binding
       const storage = JSON.stringify([access.home, access.home === row.root ? access.identity : access.ownerIdentity])
       const approvalScope = approvalScopes.get(storage) ?? randomUUID()
       approvalScopes.set(storage, approvalScope)
-      return { ...choice, main, readable: true, approvalScope }
+      return { ...choice, main, readable: true, approvalScope, ...(main && workspaceRoot === row.root ? { preferred: true } : {}) }
     })
     return { ok: true, repos }
   }

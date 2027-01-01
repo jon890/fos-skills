@@ -1,18 +1,24 @@
-import { atom, read, set, Stack, Row, Text, Heading, Button, Textarea, Badge, Card, Select, Separator, plugin, type PanelContext } from "orca"
+import { atom, read, set, Stack, Row, Link, Code, Text, Heading, Button, Textarea, Badge, Card, Select, Separator, plugin, type PanelContext } from "orca"
 import { boardWindow, type Choice, type Question, type SelectionError } from "../../../modules/work-board/selection.ts"
-import type { ApprovalView, Decision, Proof, Action, Outcome, Answer, BoardView, Results, Line, Query, Ref } from "../../../modules/work-board/panel.ts"
+import type { ApprovalView, Decision, Proof, Action, Outcome, BoardView, Results, Line, Ref } from "../../../modules/work-board/panel.ts"
 
+import { boardCards } from "../../../modules/work-board/view/index.ts"
+import { approvalLines, comparisonText, reportRows, summary } from "../../../modules/work-board/view/report.ts"
+declare const BOARD_VERSION: string
+let workspace: string | null = null
+let panes = new Map<string, Set<string>>()
+let report: { line: Line; repo: Choice; fingerprint?: string } | undefined
 const errors = {
   missing: "선택한 저장소를 찾을 수 없습니다. 다시 선택하세요.",
   denied: "이 저장소를 읽을 권한이 없습니다.",
   changed: "조회 중 내용이 바뀌었습니다. 다시 확인합니다.",
   unavailable: "연결을 확인할 수 없습니다. 다시 시도합니다.",
 }
-type Rendered = Pick<BoardView, "history" | "attention"> & { warnings: string[]; results: Results }
+type Rendered = BoardView & { saved?: boolean; warnings: string[]; results: Results }
 type Loading = "저장소 목록 불러오는 중" | "작업 불러오는 중" | "갱신 중"
 type State = { loading?: Loading; choices: Choice[]; selected?: Choice; error?: SelectionError; view?: Rendered }
 const state = atom<State>({ choices: [], loading: "저장소 목록 불러오는 중" })
-let refresh: (key?: string) => Promise<void>
+let refresh: (key?: string, retry?: boolean) => Promise<void>
 
 const messages: Record<Outcome, string> = {
   ...errors,
@@ -44,7 +50,7 @@ function awaitingHistory(status: Outcome) {
   return status === "running" || status === "uncertain" || status === "missing" || status === "failed" || status === "saved"
 }
 
-function panelControls(board: ReturnType<typeof boardWindow<string>>, signal: AbortSignal) {
+function panelControls(board: ReturnType<typeof boardWindow<BoardView>>, signal: AbortSignal) {
   const jobs = new Map<string, Job>()
   const known = new Map<string, Question[]>()
   const redraw = () => {
@@ -89,7 +95,7 @@ function panelControls(board: ReturnType<typeof boardWindow<string>>, signal: Ab
     for (const job of jobs.values()) {
       if (job.action.input.key !== key || !awaitingHistory(job.status) || job.status === "saved" || job.status === "failed") continue
       const previous = job.status
-      const status = await plugin.request("board.action", { verb: "status", id: jobId(job.action) })
+      const status = await plugin.request("board.action", { verb: "status", id: jobId(job.action), generation: workspace })
       if (job.status === previous) job.status = status
     }
   }
@@ -102,7 +108,7 @@ function panelControls(board: ReturnType<typeof boardWindow<string>>, signal: Ab
       const largest = action.verb === "send" ? { verb: "open", input: action.input, agent: "claude" } : action
       if (new TextEncoder().encode(JSON.stringify(largest)).length > 65536) job.status = "invalid"
       else {
-        const result = await plugin.request("board.action", action)
+        const result = await plugin.request("board.action", { ...action, generation: workspace })
         if (job.status === "running") job.status = result
       }
     } catch {
@@ -139,7 +145,7 @@ function panelControls(board: ReturnType<typeof boardWindow<string>>, signal: Ab
       if (!snapshot.current() || !job || jobs.get(name) !== job || (job.action.verb !== "send" && job.action.verb !== "open")) return
       const input = job.action.input
       if (allow) return start(name, { verb: "open", input, ...(agent ? { agent } : {}) })
-      void plugin.request("board.action", { verb: "cancel", id: input.id }).catch(() => {})
+      void plugin.request("board.action", { verb: "cancel", id: input.id, generation: workspace }).catch(() => {})
       board.settle(key, input.id, false)
       jobs.delete(name)
       redraw()
@@ -222,16 +228,19 @@ function panelControls(board: ReturnType<typeof boardWindow<string>>, signal: Ab
   }
 }
 
-function approvalControls(board: ReturnType<typeof boardWindow<string>>, signal: AbortSignal) {
+function approvalControls(board: ReturnType<typeof boardWindow<BoardView>>, signal: AbortSignal) {
   let waiting: { click: string; resolve: (proof?: Proof) => void } | undefined
   let expiration: ReturnType<typeof setTimeout> | undefined
   let first: { name: string; click: string; until: number } | undefined
   let busy: string | undefined
   let notice: { name: string; text: string } | undefined
   let epoch = 0
+  let declining: string | undefined
+  const reasons = new Map<string, string>()
   const known = new Map<string, Pick<ApprovalView, "id" | "version">[]>()
   function reset() {
     epoch++
+    declining = undefined
     clearTimeout(expiration)
     waiting?.resolve()
     waiting = first = busy = notice = undefined
@@ -243,7 +252,13 @@ function approvalControls(board: ReturnType<typeof boardWindow<string>>, signal:
     const cards = data.attention.flatMap((row) => (row.approval ? [row.approval] : []))
     const key = JSON.stringify([repo.key, repo.approvalScope])
     for (const old of known.get(key) ?? []) {
-      if (!cards.some((c) => c.id === old.id && c.version === old.version)) snapshot.retire({ kind: "approval", id: old.id, version: old.version })
+      if (!cards.some((c) => c.id === old.id && c.version === old.version)) {
+        snapshot.retire({ kind: "approval", id: old.id, version: old.version })
+        const name = JSON.stringify([repo.key, repo.version, old.id, old.version])
+        reasons.delete(name)
+        if (declining === name) declining = undefined
+        if (first?.name === name) first = undefined
+      }
     }
     known.set(
       key,
@@ -272,7 +287,7 @@ function approvalControls(board: ReturnType<typeof boardWindow<string>>, signal:
         action,
         click,
         first: confirming && first?.name === name && Date.now() < first.until ? first.click : null,
-        note: action === "revise" ? text : null,
+        note: action === "revise" ? text : action === "decline" ? reasons.get(name)?.trim() || null : null,
       }
       clearTimeout(expiration)
       busy = name
@@ -285,9 +300,9 @@ function approvalControls(board: ReturnType<typeof boardWindow<string>>, signal:
         if (waiting?.click === click) waiting.resolve()
       }, 5000)
       try {
-        const ticket = (await plugin.request("board.prepare", input)) && (await proof)
+        const ticket = (await plugin.request("board.prepare", { ...input, generation: workspace })) && (await proof)
         if (!ticket || !snapshot.current() || generation !== epoch || signal.aborted) throw new Error()
-        const result = await plugin.request("board.press", ticket)
+        const result = await plugin.request("board.press", { ...ticket, generation: workspace })
         if (generation !== epoch) return
         if (result.confirm && Date.now() < until) {
           first = { name, click, until }
@@ -311,24 +326,21 @@ function approvalControls(board: ReturnType<typeof boardWindow<string>>, signal:
     }
     return (
       <Stack gap="xs">
-        {preview.canApprove ? (
-          <Stack gap="xs">
-            {preview.kind !== "new" ? (
-              <Stack gap="xs">
-                {preview.context ? <Text>{preview.context}</Text> : null}
-                <Text weight="semibold">변경 전</Text>
-                <Text>{preview.before}</Text>
-              </Stack>
-            ) : null}
-            <Text weight="semibold">{preview.kind === "new" ? "새 글" : "변경 후"}</Text>
-            <Text>{preview.after}</Text>
-          </Stack>
-        ) : null}
         {real ? (
           <Stack gap="xs">
-            <Text tone="danger">{"대상 · " + real.target}</Text>
-            <Text tone="danger">{"변경 · " + real.change}</Text>
-            <Text tone="danger">{"복구 방법 · " + real.rollback}</Text>
+            {[
+              ["대상", real.target],
+              ["변경", real.change],
+              ["복구 방법", real.rollback],
+            ].map(([label, value]) => (
+              <Stack key={label} gap="none">
+                {approvalLines(value).map((line, index) => (
+                  <Text key={String(index)} tone="danger">
+                    {index ? line || "　" : label + " · " + line}
+                  </Text>
+                ))}
+              </Stack>
+            ))}
           </Stack>
         ) : null}
         <Text weight="semibold">{repo.label + " · v" + version}</Text>
@@ -358,12 +370,57 @@ function approvalControls(board: ReturnType<typeof boardWindow<string>>, signal:
           <Button disabled={frozen || !text.trim() || text.includes("\0")} onPress={() => submit("revise")}>
             수정 요청
           </Button>
-          {entry.post ? (
-            <Button disabled={frozen} variant="ghost" onPress={() => submit("decline")}>
+          {entry.post && declining !== name ? (
+            <Button
+              disabled={frozen}
+              variant="ghost"
+              onPress={() => {
+                if (snapshot.current()) {
+                  declining = name
+                  set(state, { ...read(state) })
+                }
+              }}
+            >
               보내지 않음
             </Button>
           ) : null}
         </Row>
+        {declining === name && entry.post ? (
+          <Stack gap="xs">
+            <Textarea
+              label="보내지 않는 이유 (선택)"
+              value={reasons.get(name) ?? ""}
+              disabled={frozen}
+              onChange={(value) => {
+                if (snapshot.current() && !frozen) {
+                  reasons.set(name, value)
+                  set(state, { ...read(state) })
+                }
+              }}
+            />
+            <Row wrap>
+              <Button
+                disabled={frozen}
+                onPress={() => {
+                  if (snapshot.current()) {
+                    declining = undefined
+                    set(state, { ...read(state) })
+                  }
+                }}
+              >
+                취소
+              </Button>
+              <Button
+                disabled={frozen}
+                onPress={() => {
+                  if (declining === name) return submit("decline")
+                }}
+              >
+                보내지 않음 확인
+              </Button>
+            </Row>
+          </Stack>
+        ) : null}
       </Stack>
     )
   }
@@ -378,14 +435,18 @@ function approvalControls(board: ReturnType<typeof boardWindow<string>>, signal:
 }
 
 export function setup(ctx: PanelContext) {
-  const board = boardWindow<string>()
+  const board = boardWindow<BoardView>()
+  workspace = null
+  panes = new Map()
+  report = undefined
+  set(state, { choices: [], loading: "저장소 목록 불러오는 중" })
   approvals = approvalControls(board, ctx.signal)
   ctx.subscriptions.push(plugin.on("board.proof", approvals.receive))
   controls = panelControls(board, ctx.signal)
   const successes = new Map<string, string>()
   let timer: ReturnType<typeof setTimeout> | undefined
   let current: AbortController | undefined
-  refresh = async (key) => {
+  refresh = async (key, retry = true) => {
     clearTimeout(timer)
     current?.abort()
     if (ctx.signal.aborted) return
@@ -394,6 +455,7 @@ export function setup(ctx: PanelContext) {
     const { signal } = controller
     const previous = read(state)
     if (key && key !== previous.selected?.key) {
+      report = undefined
       approvals.reset()
       board.select(key)
     }
@@ -401,22 +463,36 @@ export function setup(ctx: PanelContext) {
     function publish(view?: Rendered, loading?: Loading) {
       if (signal.aborted) return
       const { choices, selected, error } = board.state()
+      if (
+        report &&
+        (!view ||
+          view.saved ||
+          selected?.key !== report.repo.key ||
+          selected?.version !== report.repo.version ||
+          view.fingerprint !== report.fingerprint ||
+          !reportLines(view).some((r) => sameLine(r, report!.line)))
+      )
+        report = undefined
       set(state, { choices, selected, error: emptyList && error === "missing" ? undefined : error, view, loading })
     }
     if (previous.view && (!key || key === previous.selected?.key)) set(state, { ...previous, loading: "갱신 중" })
     else publish(undefined, board.state().selected ? "작업 불러오는 중" : "저장소 목록 불러오는 중")
-    async function load<T>(command: { part: "list" } | { part: "results"; repo: Ref }) {
+    async function load<T>(command: { part: "list" } | { part: "saved" | "results" | "board"; repo: Ref }) {
       for (let attempt = 0; attempt < 2; attempt++) {
         let cursor: string | null = null
         let version: string | null = null
         let body = ""
+        const seen = new Set<string>()
         for (;;) {
-          const answer: Answer = await plugin.request("board.read", { ...command, cursor, version }, { signal })
+          const answer = await plugin.request("board.read", { ...command, cursor, version, generation: command.part === "list" && !cursor ? null : workspace }, { signal })
+          if (signal.aborted) throw new Error()
+          if (answer.ok && command.part === "list" && !cursor) workspace = answer.generation ?? null
           if (!answer.ok) {
             if (answer.kind === "changed" && cursor) break
             return answer
           }
-          if (version !== null && answer.version !== version) break
+          if (!answer.version || (version !== null && answer.version !== version) || (answer.next && seen.has(answer.next))) break
+          if (answer.next) seen.add(answer.next)
           body += answer.text
           if (!answer.next) return { ok: true as const, data: JSON.parse(body) as T }
           version = answer.version
@@ -426,14 +502,16 @@ export function setup(ctx: PanelContext) {
       return { ok: false as const, kind: "changed" as const }
     }
     try {
-      await board.refresh(async () => {
-        const list = await load<Choice[]>({ part: "list" })
-        if (!list.ok) return list
-        const repos = list.data.filter((repo) => repo.main)
-        // 선택을 잃은 기록은 유지하되 후보가 없을 때는 메인 열기를 안내한다.
-        emptyList = repos.length === 0
-        return { ok: true, repos }
-      })
+      // 직접 고른 키는 저장 조회 앞뒤에 등록과 권한을 대조한다. 같은 목록을 한 번 더 읽지 않는다.
+      if (!key || !board.state().selected)
+        await board.refresh(async () => {
+          const list = await load<Choice[]>({ part: "list" })
+          if (!list.ok) return list
+          const repos = list.data.filter((repo) => repo.main)
+          // 선택을 잃은 기록은 유지하되 후보가 없을 때는 메인 열기를 안내한다.
+          emptyList = repos.length === 0
+          return { ok: true, repos, generation: workspace }
+        })
       if (signal.aborted) return
       const listed = board.state()
       if (!listed.ready) {
@@ -441,12 +519,29 @@ export function setup(ctx: PanelContext) {
         if (!listed.selected || listed.error) return publish()
         publish(undefined, "작업 불러오는 중")
       }
+      if (!listed.selected || listed.error) return publish()
+      const { key: repoKey, version: repoVersion } = listed.selected
+      const repo = { key: repoKey, version: repoVersion }
+      const saved = await load<BoardView>({ part: "saved", repo })
+      if (signal.aborted) return
+      if (!saved.ok) {
+        report = undefined
+        board.reconnect()
+        approvals.reset()
+        return set(state, { choices: listed.choices, selected: listed.selected, error: saved.kind })
+      }
       let results: Results = { history: [], sources: {} }
+      const first: Rendered = { ...saved.data, history: [], attention: [], warnings: Object.values(saved.data.sources).filter((x): x is string => !!x), results, saved: true }
+      const same = listed.ready && previous.view && previous.view.fingerprint === first.fingerprint && previous.selected?.key === repoKey
+      if (!same) publish(first, "갱신 중")
+      const full = load<BoardView>({ part: "board", repo }).catch(() => ({ ok: false as const, kind: "unavailable" as const }))
+
       await board.read(
-        async (repo, cursor, version) => {
-          const input: Query = { part: "board", repo, cursor, version }
-          const response = await plugin.request("board.read", input, { signal })
-          return response.ok ? { ...response, rows: [response.text] } : response
+        async () => {
+          const response = await full
+          if (!response.ok) return response
+          if (response.data.fingerprint !== first.fingerprint) return { ok: false, kind: "changed" }
+          return { ok: true, version: repoVersion, rows: [response.data], next: null }
         },
         async (repo) => {
           await controls.poll(repo.key)
@@ -459,9 +554,13 @@ export function setup(ctx: PanelContext) {
       const snapshot = board.state()
       if (!snapshot.ready) {
         approvals.reset()
+        if (snapshot.error === "changed" && retry) return await refresh(undefined, false)
+        report = undefined
+        if (snapshot.error === "unavailable")
+          return set(state, { choices: snapshot.choices, selected: snapshot.selected, view: { ...first, warnings: [...first.warnings, "외부 자료를 읽지 못했습니다."] } })
         return publish()
       }
-      const data = JSON.parse(snapshot.rows.join("")) as BoardView
+      const [data] = snapshot.rows
       const warnings: string[] = []
       const now = new Date().toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })
       for (const [name, reason] of Object.entries({ ...data.sources, ...results.sources })) {
@@ -471,15 +570,7 @@ export function setup(ctx: PanelContext) {
       }
       if (snapshot.selected) approvals.reconcile(snapshot.selected, data)
       if (snapshot.selected) controls.reconcile(snapshot.selected, results, data)
-      const history = [...data.history]
-      for (const result of results.history) {
-        const original = result.item && history.find((row) => row.item === result.item)
-        if (original) {
-          original.detail = [original.detail, result.title + " · " + result.label, result.detail].filter(Boolean).join("\n")
-          original.retry = result.retry
-        } else history.push(result)
-      }
-      publish({ attention: data.attention, warnings, history, results })
+      publish({ ...data, warnings, history: [...data.history, ...results.history], results })
     } catch {
       if (!signal.aborted) {
         approvals.reset()
@@ -490,6 +581,16 @@ export function setup(ctx: PanelContext) {
       if (!signal.aborted) timer = setTimeout(() => void refresh(), controls.busy() || read(state).view?.results.sync?.running ? 2500 : 15000)
     }
   }
+  ctx.subscriptions.push(
+    plugin.on("board.workspace", () => {
+      workspace = null
+      board.workspaceChanged()
+      approvals.reset()
+      report = undefined
+      set(state, { choices: [], loading: "저장소 목록 불러오는 중" })
+      void refresh()
+    }),
+  )
   ctx.subscriptions.push(plugin.on("board.changed", () => void refresh()))
   ctx.signal.addEventListener(
     "abort",
@@ -505,16 +606,57 @@ export function setup(ctx: PanelContext) {
   void refresh()
 }
 
+function documentText(row: Line) {
+  const preview = row.approval?.preview
+  return [row.detail, ...Object.values(row.approval?.real ?? {}), preview?.canApprove ? comparisonText(preview) : ""].filter(Boolean).join("\n\n")
+}
+
+function reportLines(view: Rendered) {
+  const rows = [...view.history, ...view.attention]
+  if (view.results.sync) rows.push(view.results.sync.line)
+  return rows
+}
+
+function sameLine(a: Line, b: Line) {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+async function showReport(row: Line) {
+  const before = read(state)
+  if (!before.selected || !before.view || before.loading || !reportLines(before.view).includes(row)) return
+  await refresh()
+  const after = read(state)
+  if (
+    after.loading ||
+    after.view?.saved ||
+    !after.view ||
+    after.selected?.key !== before.selected.key ||
+    after.selected?.version !== before.selected.version ||
+    after.view.fingerprint !== before.view.fingerprint
+  )
+    return
+  const match = reportLines(after.view).find((line) => sameLine(line, row))
+  if (!match) return
+  report = { line: match, repo: after.selected, fingerprint: after.view.fingerprint }
+  set(state, { ...after })
+}
+
 function line(row: Line, index: number) {
   const { view, selected } = read(state)
+  const preview = row.approval?.preview
+  const detail = summary([row.detail, preview?.canApprove ? preview.after : ""].filter(Boolean).join("\n"), !!preview?.canApprove)
+  const more = !!preview?.canApprove || (!!row.card && !!row.detail) || (!!row.detail && detail !== row.detail) || (row.title.length > 72 && !row.url)
   return (
-    <Card key={String(index)}>
+    <Card key={JSON.stringify([row.label, row.item, row.approval?.id, row.card?.id, index])}>
       <Stack gap="xs">
-        <Row>
-          <Badge tone={row.tone}>{row.label}</Badge>
-          <Text weight="semibold">{row.title}</Text>
-        </Row>
-        {row.detail ? <Text>{row.detail}</Text> : null}
+        <Badge tone={row.tone}>{row.label}</Badge>
+        {row.url ? <Link href={row.url}>{row.title}</Link> : more ? <Link onPress={() => showReport(row)}>{summary(row.title) || "상세 보고서"}</Link> : <Text weight="semibold">{row.title}</Text>}
+        {detail ? <Text>{detail}</Text> : null}
+        {more ? (
+          <Button variant="ghost" onPress={() => showReport(row)}>
+            상세 보고서 보기
+          </Button>
+        ) : null}
         {row.approval && view && selected ? approvals.form(selected, row.approval, view.results) : null}
         {row.card && view && selected ? controls.form(selected, view.results, row.card) : null}
         {row.retry && view && selected ? controls.sync(selected, view.results, row.retry) : null}
@@ -523,16 +665,139 @@ function line(row: Line, index: number) {
   )
 }
 
+function content(view: Rendered, selected: Choice) {
+  const name = JSON.stringify([selected.key, selected.version])
+  const open = panes.get(name) ?? new Set<string>()
+  panes.set(name, open)
+  const cards = boardCards(view.cards ?? [], open, view.causes ?? [])
+  if (!view.sources.작업 && !view.saved) for (const key of open) if (key.includes(":") && !cards.valid.has(key)) open.delete(key)
+  function button(key: string, text: string) {
+    return (
+      <Button
+        key={key}
+        variant="ghost"
+        onPress={() => {
+          if (read(state).view !== view) return
+          if (open.has(key)) open.delete(key)
+          else open.add(key)
+          set(state, { ...read(state) })
+        }}
+      >
+        {text}
+      </Button>
+    )
+  }
+  function card(c: (typeof cards.doing)[number]) {
+    const detail = c.hasDetails && c.status !== "decide" ? button(c.toggle, c.expanded ? "접기" : "자세히") : null
+    return (
+      <Card key={c.id}>
+        <Stack gap="xs">
+          <Text tone={c.tone} weight={c.mutedTitle ? "regular" : "semibold"} muted={c.mutedTitle}>
+            {c.mark + " " + c.title}
+          </Text>
+          <Row gap="sm" wrap>
+            {c.showBar ? <Text tone={c.tone}>{c.bar || c.progress}</Text> : null}
+            {c.foldedProgress ? <Text tone={c.tone}>{c.foldedProgress}</Text> : null}
+            {detail}
+            {c.workingText ? <Text tone="accent">{"● " + c.workingText}</Text> : null}
+          </Row>
+          {c.currentLine ? <Text weight="semibold">{c.currentLine}</Text> : null}
+          {c.status !== "doing" && c.summary ? <Text weight="semibold">{c.status === "decide" ? summary(c.summary) : c.summary}</Text> : null}
+          {c.rows.map((r, i) =>
+            r.toggle ? (
+              button(r.toggle, r.text)
+            ) : (
+              <Row key={String(i)} gap="xs">
+                {r.mark ? <Text tone={c.tone}>{"　".repeat(r.depth - 1) + r.mark}</Text> : null}
+                <Text weight={r.bold ? "semibold" : "regular"} muted={c.status === "done"}>
+                  {r.body ?? r.text}
+                </Text>
+              </Row>
+            ),
+          )}
+        </Stack>
+      </Card>
+    )
+  }
+  const attention = view.attention.filter((r) => (r.approval || r.label !== "결정 필요") && !r.blocked).sort((a, b) => Number(!!b.approval) - Number(!!a.approval))
+  const decisions = view.attention.filter((r) => r.label === "결정 필요" && !r.approval)
+  const blocked = view.attention.filter((r) => r.blocked)
+  const count = cards.wait.length + cards.causes.length
+  const history = view.history
+  const decisionsCount = decisions.length || (!view.saved && !view.sources.승인 ? 0 : cards.decide.length)
+  return (
+    <Stack gap="sm">
+      {view.results.sync ? line(view.results.sync.line, -1) : null}
+      {!view.saved ? controls.sync(selected, view.results) : null}
+      {view.warnings.map((text, i) => (
+        <Text key={String(i)} tone="warning">
+          {text}
+        </Text>
+      ))}
+      {attention.length || blocked.length ? <Heading>지금 볼 것</Heading> : null}
+      {attention.map(line)}
+      {blocked.slice(0, 1).map(line)}
+      {blocked.length > 1 ? button("blocked", open.has("blocked") ? "나머지 막힘 접기" : "막힌 PR 더 보기") : null}
+      {open.has("blocked") ? blocked.slice(1).map(line) : null}
+      <Heading>진행 중</Heading>
+      {cards.doing.length ? cards.doing.map(card) : !view.sources.작업 ? <Text muted>진행 중인 일이 없습니다.</Text> : null}
+      {count ? button("wait", cards.visible.wait ? "대기 접기" : "대기 보기") : null}
+      {cards.visible.wait
+        ? cards.causes.map((cause, i) => (
+            <Text key={String(i)} weight="semibold">
+              {cause}
+            </Text>
+          ))
+        : null}
+      {cards.visible.wait ? cards.wait.map(card) : null}
+      {decisionsCount ? button("decide", cards.visible.decide ? "결정 접기" : "결정 보기") : null}
+      {decisionsCount && cards.visible.decide ? (decisions.length ? decisions.map(line) : cards.decide.map(card)) : null}
+      {history.length || cards.done.length ? button("done", cards.visible.done ? "이력 접기" : "이력 보기") : null}
+      {cards.visible.done ? cards.done.map(card) : null}
+      {cards.visible.done ? history.map(line) : null}
+      {!view.saved ? <Separator /> : null}
+      {!view.saved ? controls.form(selected, view.results) : null}
+    </Stack>
+  )
+}
+
 export default function Panel() {
   const { choices, selected, error, view, loading } = read(state)
+  const title = <Heading>{"작업보드 v" + BOARD_VERSION}</Heading>
+  if (report && selected && view) {
+    const current = report.line
+    return (
+      <Stack gap="sm">
+        {title}
+        <Button
+          onPress={() => {
+            report = undefined
+            set(state, { ...read(state) })
+          }}
+        >
+          보드로 돌아가기
+        </Button>
+        <Heading>{current.title}</Heading>
+        {reportRows(documentText(current)).map((row, i) =>
+          row.kind === "code" ? (
+            <Code key={String(i)} block>
+              {row.text || " "}
+            </Code>
+          ) : (
+            <Text key={String(i)} weight={row.kind === "heading" || row.kind === "bold" ? "semibold" : "regular"}>
+              {row.text || "　"}
+            </Text>
+          ),
+        )}
+      </Stack>
+    )
+  }
   return (
     <Stack gap="md">
-      <Row justify="between">
-        <Heading>작업보드</Heading>
-        <Button variant="ghost" onPress={() => refresh()}>
-          새로고침
-        </Button>
-      </Row>
+      {title}
+      <Button variant="ghost" onPress={() => refresh()}>
+        새로고침
+      </Button>
       <Select label="저장소" placeholder="저장소 선택" value={selected?.key ?? ""} onChange={(key) => refresh(key)} options={choices.map((row) => ({ value: row.key, label: row.label }))} />
       {loading ? (
         <Text>{loading}</Text>
@@ -543,27 +808,7 @@ export default function Panel() {
       ) : !selected ? (
         <Text>조회할 저장소를 선택하세요.</Text>
       ) : null}
-      {view && selected ? (
-        <Stack gap="sm">
-          {view.results.sync ? line(view.results.sync.line, -1) : null}
-          {controls.sync(selected, view.results)}
-          {view.warnings.map((text, i) => (
-            <Text key={String(i)} tone="warning">
-              {text}
-            </Text>
-          ))}
-          <Row justify="between">
-            <Heading>지금 볼 것</Heading>
-            <Badge tone={view.attention.length ? "warning" : "neutral"}>{view.attention.length}건</Badge>
-          </Row>
-          {view.attention.map(line)}
-          <Separator />
-          <Heading>작업 내역</Heading>
-          {view.history.length ? view.history.map(line) : <Text muted>작업 내역이 없습니다.</Text>}
-          <Separator />
-          {controls.form(selected, view.results)}
-        </Stack>
-      ) : null}
+      {view && selected ? content(view, selected) : null}
     </Stack>
   )
 }

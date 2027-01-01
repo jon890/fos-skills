@@ -17,6 +17,7 @@ export async function paneHarness({ files = {}, run, visible = false }: Options 
     toasts: [] as string[],
     filled: [] as string[],
     commands: [] as string[],
+    panes: [] as string[],
     calls: [] as string[][],
     inits: [] as (Record<string, any> | undefined)[],
   }
@@ -46,7 +47,9 @@ export async function paneHarness({ files = {}, run, visible = false }: Options 
     command: { register: async (command: { name: string }) => void state.commands.push(command.name) },
     prompt: { fill: async (prompt: { text: string }) => void state.filled.push(prompt.text) },
     ui: {
-      open() {},
+      open({ id }: { id: string }) {
+        state.panes.push(id)
+      },
       invalidate() {},
       status() {},
       toast: (text: string) => void state.toasts.push(text),
@@ -93,7 +96,7 @@ export async function paneHarness({ files = {}, run, visible = false }: Options 
     },
     // 사용자가 입력란에 글을 친 것처럼 한다
     typed: () => hooks.get("prompt.edit")!($, {}, next),
-    render: () => hooks.get("ui.render")!($, { requestId: "work-board", surface: "terminal" }, next) as Promise<Element>,
+    render: (requestId = "work-board") => hooks.get("ui.render")!($, { requestId, surface: "terminal" }, next) as Promise<Element>,
   }
 }
 
