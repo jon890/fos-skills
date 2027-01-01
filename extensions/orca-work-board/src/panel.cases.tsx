@@ -1099,3 +1099,36 @@ test("첫 목록 조회 중 작업 공간이 바뀌면 한 번 다시 읽고 권
     }
   }
 })
+
+test("일부만 읽은 열린 PR을 작성자로 걸러도 전체와 검사 실패 건수의 하한 표시를 유지한다", async () => {
+  const pulls = ["a", "b"].map((author, number) => ({
+    number: number + 1,
+    author,
+    failedCheck: author === "b",
+    label: "검사 중",
+    title: author,
+    tone: "warning",
+    status: { rank: 1, color: "yellow", label: "검사 중" },
+  }))
+  const host = mockHost({
+    requests: {
+      "board.read": (q: Query) => {
+        const data =
+          q.part === "list"
+            ? [{ key: "one", version: "v", label: "주문", main: true, readable: true, preferred: true, approvalScope: null }]
+            : q.part === "results"
+              ? { history: [], sources: {} }
+              : { history: [], attention: [], pulls, gaps: [{ cause: "pulls", run: "" }], sources: { PR: "조회 누락" } }
+        return { ok: true as const, next: null, version: "v", text: JSON.stringify(data) }
+      },
+    },
+  })
+  const view = await mount(panel, { host })
+  try {
+    assert.ok(view.find({ text: "열린 PR 2+ · 검사 실패 1+" }))
+    await view.select({ label: "작성자" }, "a")
+    assert.ok(view.find({ text: "열린 PR 1+ / 2+ · 검사 실패 0+" }))
+  } finally {
+    await view.unmount()
+  }
+})
