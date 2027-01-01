@@ -403,6 +403,24 @@ test("답변의 응답을 잃으면 이력을 확인하고 발송 전 실패가 
   await view.unmount()
 })
 
+test("여러 동기화 실패의 전문을 열고 같은 결과는 갱신 뒤에도 유지하되 실패가 사라지면 닫는다", async () => {
+  const fake = fakePanel()
+  fake.results.sync = { line: { label: "동기화", title: "실패", detail: "작업 A 실패\n작업 B 실패", tone: "danger" }, running: false, failed: true }
+  const view = await mount(panel, { host: fake.host })
+  try {
+    await view.select({ label: "저장소" }, "가")
+    await view.press({ text: "상세 보고서 보기" })
+    assert.ok(view.find({ text: "작업 B 실패" }))
+    await view.post("board.changed", null)
+    assert.ok(view.find({ text: "보드로 돌아가기" }))
+    delete fake.results.sync
+    await view.post("board.changed", null)
+    assert.ok(!view.find({ text: "보드로 돌아가기" }) && !view.find({ text: "작업 B 실패" }))
+  } finally {
+    await view.unmount()
+  }
+})
+
 test("동기화 진행과 실패한 대상의 마지막 확인 시각을 표시하고 재시도한다", async () => {
   const fake = fakePanel()
   fake.results.sync = { line: { label: "동기화", title: "업무 확인 중", tone: "accent" }, running: true, failed: false }

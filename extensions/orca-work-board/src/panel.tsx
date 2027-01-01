@@ -460,7 +460,7 @@ export function setup(ctx: PanelContext) {
           selected?.key !== report.repo.key ||
           selected?.version !== report.repo.version ||
           view.fingerprint !== report.fingerprint ||
-          ![...view.history, ...view.attention].some((r) => sameLine(r, report!.line)))
+          !reportLines(view).some((r) => sameLine(r, report!.line)))
       )
         report = undefined
       set(state, { choices, selected, error: emptyList && error === "missing" ? undefined : error, view, loading })
@@ -601,13 +601,19 @@ function documentText(row: Line) {
   return [row.detail, ...Object.values(row.approval?.real ?? {}), preview?.canApprove ? comparisonText(preview) : ""].filter(Boolean).join("\n\n")
 }
 
+function reportLines(view: Rendered) {
+  const rows = [...view.history, ...view.attention]
+  if (view.results.sync) rows.push(view.results.sync.line)
+  return rows
+}
+
 function sameLine(a: Line, b: Line) {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
 async function showReport(row: Line) {
   const before = read(state)
-  if (!before.selected || !before.view || before.loading || ![...before.view.history, ...before.view.attention].includes(row)) return
+  if (!before.selected || !before.view || before.loading || !reportLines(before.view).includes(row)) return
   await refresh()
   const after = read(state)
   if (
@@ -619,7 +625,7 @@ async function showReport(row: Line) {
     after.view.fingerprint !== before.view.fingerprint
   )
     return
-  const match = [...after.view.history, ...after.view.attention].find((line) => sameLine(line, row))
+  const match = reportLines(after.view).find((line) => sameLine(line, row))
   if (!match) return
   report = { line: match, repo: after.selected, fingerprint: after.view.fingerprint }
   set(state, { ...after })
