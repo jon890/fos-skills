@@ -251,13 +251,16 @@ test("되돌리기가 알림으로 끝난 뒤 사람이 직접 다시 넣은 체
   assert.match(got.out, /다시 들어간 체크라 건드리지 않았다: 조건 하나/)
 })
 
-test("보낸 글이 편집 기록에 끝내 보이지 않아 알림으로 끝났으면, 다시 불러 남은 체크를 뺀다", async () => {
-  const { f, w, undo } = await checked()
+test("보낸 글이 편집 기록에 없으면 해가 바뀌어도 1분 뒤에 알리고, 다시 부르면 남은 체크를 뺀다", async (t) => {
+  const { w, undo } = await checked()
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-31T23:59:00Z") })
   // GitHub 가 받았다고 답했지만 본문과 개정이 바뀌지 않은 경우다
   const [body, edits] = [w.body, [...w.edits!]]
   once(w, "after", "PATCH issue", () => Object.assign(w, { body, edits }))
   assert.match((await undo()).out, /1분 뒤에 다시 부른다/)
-  writeFileSync(CHECKS(f), readFileSync(CHECKS(f), "utf8").replaceAll(/"at":"2026[^"]*"/g, '"at":"2026-12-01T00:00:00.000Z"'))
+  t.mock.timers.tick(59_999)
+  assert.match((await undo()).out, /1분 뒤에 다시 부른다/)
+  t.mock.timers.tick(1)
   assert.match((await undo()).out, /지금 본문에 없을 수 있다/)
   const got = await undo()
   assert.deepEqual([got.code, w.body], [0, BODY], got.err)
