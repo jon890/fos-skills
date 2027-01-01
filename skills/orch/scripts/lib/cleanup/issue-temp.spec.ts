@@ -14,7 +14,8 @@ import { forgetLaunch, recordLaunch } from "../launch/launched.ts"
 import { currentRunner, withRun } from "../proc.ts"
 import { tryTake, withOwnerLock, OwnerLockBusy } from "../owner-lock.ts"
 import { stateFile } from "../state-layout.ts"
-import { issueTempCommand } from "./issue-temp.ts"
+import { recheckManaged, releaseManaged, type ExecutionManager } from "./temp-manager.ts"
+import { issueManaged, issueTempCommand } from "./issue-temp.ts"
 
 const request: TempRequest = { task: "task", dispatch: "run", purpose: "copy", session: "session", request: "1" }
 const owner = { ...request, instance: "local", until: "verify-end", recipient: "review" }
@@ -255,7 +256,7 @@ test("구버전 첫 사용은 유지하며 종료 기록이나 자식 확인이 
   }
   w.manager.stopped = () => ({ executionEnded: true, childrenEnded: true })
   assert.equal(w.assess().ready, true)
-  assert.equal(w.read().version, 3)
+  assert.equal(w.read().version, 4)
   w.issue({ ...request, purpose: "home" }, 2)
 })
 
@@ -719,4 +720,198 @@ test("재시작 뒤 같은 목록을 다른 키 순서로 읽어도 정리를 �
   assert.equal(traceRemoval(w, [], "after:b"), "held")
   w.manager.inventory = () => ({ files: w.inventory.files.map(({ kind, hash, name }) => ({ kind, hash, name })) })
   assert.equal(w.run(), "closed")
+})
+
+function managedFixture() {
+  const w = fixture()
+  const state = {
+    systemService: true,
+    dedicatedAccount: true,
+    privateDisk: true,
+    protectedRegistry: true,
+    noOtherWriters: true,
+    confined: true,
+    entryBlocked: true,
+    restartBlocked: true,
+    serviceStopped: true,
+    group: "present" as const,
+    events: "populated 0",
+  }
+  const assigned: { id: string; owner: typeof owner }[] = []
+  const errors: string[] = [],
+    notices: string[] = []
+  const inventory: Inventory = { files: [] }
+  let locked = true
+  const manager: ExecutionManager & TempManager = {
+    ...w.manager,
+    account: "private",
+    lease: "assignment",
+    locked: () => locked,
+    register: (id, source) => {
+      assigned.push({ id, owner: source })
+      return true
+    },
+    assigned: () => structuredClone(assigned),
+    service: () => state,
+    active: (_dispatch, purpose, key) => ({ ...owner, purpose, request: key }),
+    authorized: () => true,
+    stopped: () => ({ executionEnded: true, childrenEnded: true }),
+    inventory: () => inventory,
+    openedBody: () => null,
+    cleaner: () => process.pid,
+    pinned: () => true,
+    cleanerEnded: () => true,
+    unlock: () => {
+      locked = false
+      return true
+    },
+    error: (line) => errors.push(line),
+    notify: (line) => {
+      notices.push(line)
+      return true
+    },
+  }
+  const issue = (key = "1") => withRun(w.git, () => issueManaged(manager, { ...request, purpose: "home", request: key }))
+  const run = (event?: Parameters<typeof recheckManaged>[1]) => withRun(w.git, () => recheckManaged({ ...manager }, event))
+  const release = () => withRun(w.git, () => releaseManaged({ ...manager }))
+  const controls = () => {
+    for (const file of w.controls) assert.equal(readFileSync(file, "utf8"), "유지")
+  }
+  return { ...w, manager, state, assigned, errors, notices, inventory, issue, run, release, controls }
+}
+
+test("전용 계정과 배정 기록 없이는 경로를 내주지 않고 다른 배정이나 등록부 누락 때 원위치에 남긴다", () => {
+  const w = managedFixture()
+  w.state.dedicatedAccount = false
+  assert.throws(() => w.issue())
+  assert.deepEqual(w.assigned, [])
+  w.state.dedicatedAccount = true
+  const use = w.issue()
+  assert.equal(w.issue(), use)
+  const saved = w.read()
+  for (const broken of [
+    { ...saved, bindings: [] },
+    { ...saved, issues: [] },
+    { ...saved, bindings: [...saved.bindings, ...saved.bindings] },
+    { ...saved, version: 3 },
+  ]) {
+    w.save(broken)
+    assert.equal(w.run(), false)
+    assert.equal(w.release(), false)
+    assert.ok(existsSync(use))
+  }
+  w.save(saved)
+  w.manager.lease = "other"
+  assert.equal(w.run(), false)
+  assert.ok(existsSync(use))
+  assert.ok(w.errors.length)
+  w.controls()
+})
+
+test("자식 종료나 배타성 미확인 때 같은 폴더와 배정 잠금을 유지하고 모든 발급과 정리 프로세스가 끝나야 해제한다", () => {
+  const w = managedFixture()
+  const use = w.issue(),
+    other = w.issue("2")
+  const ino = statSync(use).ino
+  w.state.events = "populated 1"
+  assert.equal(w.run(), false)
+  assert.equal(w.read().issues[0].usage.uses[0].ended, false)
+  assert.equal(w.release(), false)
+  w.state.events = "populated 0"
+  w.manager.cleaner = () => process.pid + 1
+  assert.equal(w.run(), false)
+  assert.match(w.read().bindings[0].notices.at(-1).reason, /배타/)
+  assert.equal(statSync(use).ino, ino)
+  w.manager.cleaner = () => process.pid
+  assert.equal(w.run({ id: w.assigned[0].id, action: check }), false)
+  assert.ok(!existsSync(use) && existsSync(other))
+  assert.equal(w.release(), false)
+  assert.equal(w.run(), true)
+  w.manager.cleanerEnded = () => false
+  assert.equal(w.release(), false)
+  w.manager.cleanerEnded = () => true
+  mkdirSync(dirname(other))
+  assert.equal(w.release(), false)
+  fs.rmdirSync(dirname(other))
+  assert.equal(w.release(), true)
+  assert.equal(w.manager.locked(), false)
+  w.controls()
+})
+
+test("전달 보류 사유와 재확인 시점을 먼저 저장하고 재시작 뒤 실패한 알림만 재시도한다", () => {
+  const w = managedFixture(),
+    use = w.issue()
+  const hash = createHash("sha256").update("자료").digest("hex")
+  const archive = join(w.root, "archive")
+  writeFileSync(archive, "자료")
+  writeFileSync(join(use, "proof"), "자료")
+  w.inventory.files.push({ name: "proof", kind: "evidence", hash, archive, delivered: null })
+  const send = w.manager.notify
+  w.manager.notify = () => {
+    throw new Error("통신 실패")
+  }
+  assert.equal(w.run(), false)
+  assert.deepEqual(w.read().bindings[0].notices.at(-1), { reason: "보관본 또는 전달 버전 미확인", retry: "보관과 전달 확인", sent: false })
+  assert.equal(w.release(), false)
+  w.manager.notify = send
+  assert.equal(w.run(), false)
+  assert.equal(w.run(), false)
+  assert.equal(w.notices.length, 1)
+  assert.match(w.notices[0], /task .*보관과 전달 확인/)
+  w.inventory.files[0].delivered = { recipient: owner.recipient, hash }
+  assert.ok(w.run())
+  assert.ok(!existsSync(use))
+  assert.ok(w.release())
+  w.controls()
+})
+
+test("등록부 쓰기 실패는 별도로 보고하고 삭제 중단 뒤에는 새 증명을 받아 남은 항목만 정리한다", () => {
+  const w = managedFixture(),
+    use = w.issue()
+  const rename = fs.renameSync
+  try {
+    fs.renameSync = (from, to) => {
+      if (String(to).endsWith("registry.json")) throw new Error("쓰기 실패")
+      rename(from, to)
+    }
+    syncBuiltinESMExports()
+    assert.equal(w.run(), false)
+    assert.ok(w.errors.some((e) => e.includes("등록부")))
+    assert.ok(existsSync(use))
+  } finally {
+    fs.renameSync = rename
+    syncBuiltinESMExports()
+  }
+  const calls: string[] = []
+  assert.equal(traceRemoval(w, calls, "after:use"), false)
+  assert.equal(w.read().issues[0].status, "removing")
+  assert.match(w.read().bindings[0].notices.at(-1).reason, /정리 중단/)
+  w.state.restartBlocked = false
+  assert.equal(w.run(), false)
+  assert.ok(existsSync(dirname(use)))
+  w.state.restartBlocked = true
+  assert.equal(traceRemoval(w, calls), true)
+  assert.deepEqual(calls, ["use", "marker", w.assigned[0].id])
+  assert.ok(w.release())
+  w.controls()
+})
+
+test("보류 사유가 달라지고 정리가 끝나도 전달하지 못한 알림을 순서대로 재시도한다", () => {
+  const w = managedFixture()
+  w.issue()
+  const send = w.manager.notify
+  w.manager.notify = () => false
+  w.state.events = "populated 1"
+  assert.equal(w.run(), false)
+  w.state.events = "populated 0"
+  w.manager.pinned = () => false
+  assert.equal(w.run(), false)
+  w.manager.pinned = () => true
+  assert.ok(w.run())
+  assert.equal(w.release(), false)
+  w.manager.notify = send
+  assert.ok(w.release())
+  assert.match(w.notices[0], /자식 종료/)
+  assert.match(w.notices[1], /배타 실행/)
+  w.controls()
 })

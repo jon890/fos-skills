@@ -5,7 +5,8 @@ import { firstUsage, validUsage, type Usage, label, requestKey, validOwner, type
 
 export const STORED = {
   path: "store/workers/temp-lifecycle/registry.json",
-  summary: "작업별 임시 폴더의 발급과 소유, 실물 표식, 사용과 예약 세대, 정리할 항목의 신원과 해시, 보관할 Git 객체, 삭제 순서와 다음 위치, 완료 상태를 기록한다.",
+  summary:
+    "작업별 임시 폴더의 발급과 소유, 실물 표식, 사용과 예약 세대, 정리할 항목의 신원과 해시, 보관할 Git 객체, 삭제 순서와 다음 위치, 완료 상태와 계정 배정 번호, 보류 사유, 재확인 시점, 알림 성공 여부를 기록한다.",
   cleanup: "중단한 발급은 보류하고 종료 기록도 남겨 같은 번호를 다시 쓰지 않는다.",
 }
 
@@ -22,7 +23,8 @@ export type TempIssue = {
   marker: string
 } & ({ status: "pending" } | { status: "closed"; closedParent?: Identity } | (Issued & ({ status: "active" } | { status: "removing"; journal: Journal; checksum: string })))
 
-export type Registry = { version: 3; issues: TempIssue[] }
+export type Binding = { id: string; lease: string; account: string; notices: { reason: string; retry: string; sent: boolean }[] }
+export type Registry = { version: 4; issues: TempIssue[]; bindings: Binding[] }
 
 function identity(value: unknown): boolean {
   return isObject(value) && ["dev", "ino", "birthtimeNs", "uid"].every((k) => typeof value[k] === "string" && /^\d+$/.test(value[k]))
@@ -73,10 +75,11 @@ function validIssue(row: unknown): row is TempIssue {
 }
 
 export function parseRegistry(value: unknown): Registry {
-  if (!isObject(value) || (value.version !== 1 && value.version !== 2 && value.version !== 3) || !Array.isArray(value.issues)) throw new Error("발급 등록부 버전을 확인하지 못했다")
+  if (!isObject(value) || (value.version !== 1 && value.version !== 2 && value.version !== 3 && value.version !== 4) || !Array.isArray(value.issues))
+    throw new Error("발급 등록부 버전을 확인하지 못했다")
   // 첫 사용만 기록한 구버전은 반납 전으로 읽는다. 새 형식의 일부만 남은 기록은 거절한다.
   const rows: unknown[] = value.issues.map((row) => {
-    if (value.version !== 3 && isObject(row) && row.status === "removing") throw new Error("구버전에 정리 기록이 있다")
+    if (Number(value.version) < 3 && isObject(row) && row.status === "removing") throw new Error("구버전에 정리 기록이 있다")
     if (value.version !== 1 || !isObject(row) || row.status !== "active") return row
     if ("usage" in row || !label(row.firstUse)) throw new Error("구버전 발급 기록이 다르다")
     return { ...row, usage: firstUsage(row.firstUse) }
@@ -86,5 +89,13 @@ export function parseRegistry(value: unknown): Registry {
   for (const keys of [issues.map((i) => i.id), issues.map((i) => i.marker), issues.map((i) => requestKey(i.owner))]) {
     if (new Set(keys).size !== issues.length) throw new Error("발급 기록이 중복됐다")
   }
-  return { version: 3, issues }
+  const bindings = value.version === 4 ? value.bindings : []
+  if (value.version !== 4 && "bindings" in value && (!Array.isArray(value.bindings) || value.bindings.length)) throw new Error("구버전에 배정 기록이 있다")
+  const ids = new Set(issues.map((i) => i.id))
+  if (!Array.isArray(bindings)) throw new Error("배정 목록 미확인")
+  for (const b of bindings) {
+    if (!isObject(b) || !label(b.id) || !ids.delete(b.id) || !label(b.lease) || !label(b.account)) throw new Error("배정 기록 미확인")
+    if (!Array.isArray(b.notices) || !b.notices.every((n) => isObject(n) && label(n.reason) && label(n.retry) && typeof n.sent === "boolean")) throw new Error("보류 사유 미확인")
+  }
+  return { version: 4, issues, bindings }
 }
