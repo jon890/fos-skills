@@ -13,7 +13,7 @@
 //     공개 지식 카드는 직접 다시 올리지 말라고 적고, 루프가 다시 묻지 않는 경우의 할 일은 loop.log 의 줄에서 보게 한다(expiredNext).
 //     루프는 승인 모듈을 가져오지 않는다(tests/structure/board-approval-docs.spec.ts)
 //
-// 잠자기: 정리가 0 이 아니게 끝났는데 그동안 벽시계가 단조 시계(hrtime)보다 SLEEP_GAP_MS 넘게 더 갔으면 Mac 이 잠든 것으로 본다(sweepVerdict).
+// 잠자기: macOS의 시간 초과는 절전을 뺀 실행 시간과 단조 시계를 비교한다. 그 밖에는 벽시계와 단조 시계의 차이를 본다(sweepVerdict).
 //     잠자는 동안 네트워크와 ssh 가 끊겨 시간 초과(124)나 publickey 거절로 끝나지만 다음 회차에는 대개 성공한다.
 //     그래서 WATCH-ERROR 대신 loop.log 에 `WATCH-SLEPT cleanup: <이유>` 만 남기고 errors 의 `cleanup-slept@<Run>` 에 이유를 적는다.
 //     다음 회차가 성공하면 둘 다 지워 알리지 않는다. 다음 회차도 실패하면 잠자기 여부와 상관없이 WATCH-ERROR 로 알린다.
@@ -33,7 +33,7 @@ import { clearSweepFailures, readSweepFailures } from "../../lib/cleanup/sweep-f
 import { orchWord, scriptPath } from "../../lib/commands.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
-import { runAsync, scriptCommand } from "../../lib/proc.ts"
+import { run as runCommand, runAsync, scriptCommand } from "../../lib/proc.ts"
 import { shQuote } from "../../lib/py.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { parseApprovalExpired } from "./approval-expired.schema.ts"
@@ -51,11 +51,13 @@ export type SweepVerdict = { kind: "ok" } | { kind: "slept"; reason: string } | 
 
 // 정리 한 번의 결과를 정한다(머리 주석의 「잠자기」). wallMs 와 monoMs 는 같은 구간의 벽시계와 단조 시계 경과다.
 // sleptBefore 는 앞 회차가 잠자기로 넘긴 실패인지다. 그러면 이번 실패는 잠자기여도 알린다
-export function sweepVerdict(done: { code: number; timedOut: boolean }, wallMs: number, monoMs: number, stage: string | null, sleptBefore: boolean): SweepVerdict {
+export function sweepVerdict(done: { code: number; timedOut: boolean }, wallMs: number, monoMs: number, stage: string | null, sleptBefore: boolean, activeMs: number | null = null): SweepVerdict {
   if (done.code === 0) return { kind: "ok" }
-  const slept = wallMs - monoMs > SLEEP_GAP_MS
+  // 깨어 있던 시간만으로 제한에 닿았다면 절전이 섞여도 시간 초과를 알린다.
+  const gap = activeMs === null ? wallMs - monoMs : monoMs - activeMs
+  const slept = gap > SLEEP_GAP_MS && (activeMs === null || activeMs < SWEEP_TIMEOUT_MS)
   const base = `종료 코드 ${done.code}`
-  if (slept && !sleptBefore) return { kind: "slept", reason: `${base} (잠자기 ${Math.round((wallMs - monoMs) / 60_000)}분)` }
+  if (slept && !sleptBefore) return { kind: "slept", reason: `${base} (잠자기 ${Math.round(gap / 60_000)}분)` }
   if (done.timedOut && !slept) return { kind: "error", reason: `${base} (시간 초과${stage ? `, 단계 ${stage}` : ""})` }
   return { kind: "error", reason: sleptBefore ? `${base} (잠자기 뒤 다시 실패)` : base }
 }
@@ -148,7 +150,16 @@ export function relayApprovalExpired(repo: string, stdout: string, nowMs = Date.
   }
 }
 
-export async function sweepRuns(ctx: StepContext, state: StepState): Promise<StepResult> {
+// macOS에서 libuv가 mach_continuous_time을 쓰면 타이머와 hrtime 모두 잠든 시간까지 센다.
+// 절전 중 멈추는 시계를 읽을 수 없으면 기존 벽시계와 단조 시계 비교를 쓴다.
+function awakeMs(): number | null {
+  if (process.platform !== "darwin") return null
+  const result = runCommand(["/usr/bin/perl", "-T", "-MTime::HiRes", "-e", "print Time::HiRes::clock_gettime(Time::HiRes::CLOCK_UPTIME_RAW())"], { timeoutMs: 1000, killSignal: "SIGKILL" })
+  const seconds = Number(result.stdout)
+  return result.code === 0 && Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : null
+}
+
+export async function sweepRuns(ctx: StepContext, state: StepState, awake = awakeMs): Promise<StepResult> {
   const { runs } = ctx
   const { report, errors } = reporter(ctx)
   if (state.prs.ok) {
@@ -181,12 +192,15 @@ export async function sweepRuns(ctx: StepContext, state: StepState): Promise<Ste
         if (specsDir) args.push("--specs-dir", specsDir)
         rmSync(join(cacheDir, "stage"), { force: true })
         clearSweepFailures(cacheDir)
+        const awakeStart = awake()
         const wallStart = Date.now()
         const monoStart = process.hrtime.bigint()
-        const done = await runAsync(scriptCommand(sweep, args), { cwd: ctx.repo, timeoutMs: SWEEP_TIMEOUT_MS, env: { ORCH_SWEEP_CACHE: cacheDir } })
+        const done = await runAsync(scriptCommand(sweep, args), { cwd: ctx.repo, timeoutMs: SWEEP_TIMEOUT_MS, group: true, env: { ORCH_SWEEP_CACHE: cacheDir } })
         const monoMs = Number((process.hrtime.bigint() - monoStart) / 1_000_000n)
         // 알림을 보내는 동안 잠든 시간은 정리 명령의 실행 시간에 넣지 않는다.
         const wallMs = Date.now() - wallStart
+        const awakeEnd = done.timedOut && awakeStart !== null ? awake() : null
+        const activeMs = awakeStart !== null && awakeEnd !== null && awakeEnd > awakeStart ? awakeEnd - awakeStart : null
         relay(done)
         relayFinishMissing(ctx.repo, done.stdout, run)
         relayApprovalExpired(ctx.repo, done.stdout)
@@ -202,7 +216,7 @@ export async function sweepRuns(ctx: StepContext, state: StepState): Promise<Ste
           report("cleanup", null, { run, limited })
           continue
         }
-        const verdict = sweepVerdict(done, wallMs, monoMs, stageOf(cacheDir), typeof ctx.previous[sleptKey] === "string")
+        const verdict = sweepVerdict(done, wallMs, monoMs, stageOf(cacheDir), typeof ctx.previous[sleptKey] === "string", activeMs)
         if (verdict.kind === "slept") {
           log(`WATCH-SLEPT cleanup: ${verdict.reason}`)
           errors[sleptKey] = verdict.reason
