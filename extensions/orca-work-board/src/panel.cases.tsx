@@ -607,7 +607,12 @@ test("같은 합성 보드에서 진행만 먼저 보고 이력에서 긴 완료
             ? [{ key: "one", version: "v", label: "주문", main: true, readable: true, preferred: true, approvalScope: null }]
             : q.part === "results"
               ? { history: [], sources: {} }
-              : { cards: items.map((item) => cardData(item)), history: [], attention: [{ label: "결정 필요", title: "배송일 선택", tone: "danger" }], sources: {} }
+              : {
+                  cards: items.map((item) => cardData(item, undefined, item.id === "work" ? { working: true, steps: [], workers: [] } : undefined)),
+                  history: [],
+                  attention: [{ label: "결정 필요", title: "배송일 선택", tone: "danger" }],
+                  sources: {},
+                }
         return { ok: true as const, next: null, version: "a", text: JSON.stringify(data) }
       },
     },
@@ -618,9 +623,18 @@ test("같은 합성 보드에서 진행만 먼저 보고 이력에서 긴 완료
     assert.ok(view.find({ text: "작업보드 v" + BOARD_VERSION }))
     assert.ok(body().includes("▶ 주문 검토") && !body().includes("배송일 선택") && !body().includes("배포 승인 대기") && !body().includes(title))
     await view.press({ text: "이력 보기" })
+    const heading = view.find({ text: "▶ 주문 검토" })
+    const current = view.find({ text: "▶ 1. 확인" })
+    assert.equal(heading?.props.tone, "warning")
+    assert.equal(heading?.props.weight, "semibold")
+    assert.equal(current?.props.weight, "semibold")
+    assert.equal(current?.props.tone, undefined)
+    assert.equal(view.find({ text: "● 작업 중" })?.props.tone, "accent")
+    assert.ok(view.find({ text: "░░░░░░░░░░ 0/2 (0%)" }))
     const finished = view.find({ text: "✓ " + title })
     assert.ok(finished)
     assert.ok(view.find({ text: "완료 9/9" }))
+    assert.ok(view.find({ type: "Row", text: "완료 9/9 자세히" })?.props.wrap)
     assert.ok(!body().includes("옛 기록") && !body().includes("정산 확정"))
     assert.equal(finished.props.weight, "regular")
     assert.equal(finished.props.muted, true)

@@ -672,19 +672,21 @@ function content(view: Rendered, selected: Choice) {
     )
   }
   function card(c: (typeof cards.doing)[number]) {
-    const ratio = /^(\d+)\/(\d+)$/.exec(c.progress)
-    const fill = ratio ? Math.round((10 * Number(ratio[1])) / Number(ratio[2])) : 0
-    const bar = ratio && Number.isFinite(fill) && fill >= 0 && fill <= 10 ? "■".repeat(fill) + "□".repeat(10 - fill) + "  " : ""
+    const detail = c.hasDetails && c.status !== "decide" ? button(c.toggle, c.expanded ? "접기" : "자세히") : null
     return (
       <Card key={c.id}>
         <Stack gap="xs">
           <Text tone={c.tone} weight={c.mutedTitle ? "regular" : "semibold"} muted={c.mutedTitle}>
             {c.mark + " " + c.title}
           </Text>
-          {c.showBar ? <Text tone={c.tone}>{bar + c.label + " " + c.progress + (c.working ? " · 작업 중" : "")}</Text> : null}
-          {c.foldedProgress ? <Text tone={c.tone}>{c.foldedProgress}</Text> : null}
-          {c.summary ? <Text weight="semibold">{c.status === "decide" ? summary(c.summary) : c.summary}</Text> : null}
-          {c.hasDetails && c.status !== "decide" ? button(c.toggle, c.expanded ? "접기" : "자세히") : null}
+          <Row gap="sm" wrap>
+            {c.showBar ? <Text tone={c.tone}>{c.bar || c.progress}</Text> : null}
+            {c.foldedProgress ? <Text tone={c.tone}>{c.foldedProgress}</Text> : null}
+            {detail}
+            {c.workingText ? <Text tone="accent">{"● " + c.workingText}</Text> : null}
+          </Row>
+          {c.currentLine ? <Text weight="semibold">{c.currentLine}</Text> : null}
+          {c.status !== "doing" && c.summary ? <Text weight="semibold">{c.status === "decide" ? summary(c.summary) : c.summary}</Text> : null}
           {c.rows.map((r, i) =>
             r.toggle ? (
               button(r.toggle, r.text)

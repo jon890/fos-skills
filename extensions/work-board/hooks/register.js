@@ -1,4 +1,4 @@
-import { boardCards, cardData, blockedPulls } from "../../../modules/work-board/view/index.ts"
+import { boardCards, cardData, blockedPulls, progressBar, workingLabel } from "../../../modules/work-board/view/index.ts"
 import { comparisonText, reportRows, summary } from "../../../modules/work-board/view/report.ts"
 import { STUCK_MS } from "../../../skills/orch/scripts/core/stuck-prs.ts"
 import { confirmation } from "../../../modules/work-board/approval/confirmation.ts"
@@ -560,16 +560,7 @@ export function overallProgress(items, cloudRows = new Map()) {
   return { done, total, missing }
 }
 
-// 「7/10」 을 진행 표시줄 한 줄로 바꾼다. 형식이 틀리면 null.
-export function progressBar(progress, width = 20) {
-  const match = PROGRESS.exec(String(progress || ""))
-  if (!match) return null
-  const total = Number(match[2])
-  const done = Math.min(Number(match[1]), total)
-  if (total <= 0) return null
-  const filled = Math.round((done / total) * width)
-  return "█".repeat(filled) + "░".repeat(width - filled) + " " + done + "/" + total + " (" + Math.round((done / total) * 100) + "%)"
-}
+export { progressBar }
 
 // CI 를 통과해 머지를 기다리는 worker 의 id
 export function mergingIds(workers, prs) {
@@ -2227,7 +2218,7 @@ export function register(on) {
       gateWaits: live.gateWaits ?? null,
       now,
     }
-    const workingBadge = () => {
+    const workingBadge = (label = workingLabel) => {
       // 여러 줄이 작업 중이어도 화면 전체가 다음 프레임 한 번을 공유한다.
       if (animate && !motionTimer) {
         motionTimer = $.clock.after(WORKING_FRAME_MS, () => {
@@ -2236,7 +2227,7 @@ export function register(on) {
           $.ui.invalidate("ui.render")
         })
       }
-      return Text({ key: "working", color: "cyan", children: [(animate ? WORKING_FRAMES[motionFrame] : "●") + " 작업 중"] })
+      return Text({ key: "working", color: "cyan", children: [(animate ? WORKING_FRAMES[motionFrame] : "●") + " " + label] })
     }
     const terminalButton = (key, terminal) =>
       Button({
@@ -2291,6 +2282,7 @@ export function register(on) {
       )
       activityByItem.set(items[index], { rows, allRows, working, activity })
       const card = cardData(item)
+      card.working = !done && activity.active
       // 작업 중이거나 답을 기다리는 단계는 접힌 나머지 단계의 수에 넣지 않는다.
       if (!done)
         for (const part of card.parts)
@@ -2588,7 +2580,7 @@ export function register(on) {
     // 완료 항목은 제목과 완료 진척만 먼저 보인다
     const itemView = (item, section) => {
       const done = section.status === "done"
-      const bar = progressBar(section.progress, 10)
+      const bar = section.bar
       const { rows, allRows, working, activity } = activityByItem.get(item)
       const itemPrs = ownPrs(item, live.prs, rootDir)
       const clouds = cloudRows.get(item) ?? []
@@ -2641,7 +2633,7 @@ export function register(on) {
         const step = rows.find((row) => row.state === "now")
         const line = lines.find((line) => line.state === "now") || lines.find((line) => line.state === "todo")
         const said = section.summary
-          ? "▶ " + (step ? stepBody(section.summary) : line?.text || section.summary) + (step?.check ? "  확인 대기" : "")
+          ? (step && section.currentLine ? section.currentLine : "▶ " + (step ? stepBody(section.summary) : line?.text || section.summary)) + (step?.check ? "  확인 대기" : "")
           : clouds.length
             ? "☁ 클라우드 " + clouds.length + "개"
             : ""
@@ -2653,7 +2645,7 @@ export function register(on) {
           Box({ key: "bar", width: BAR_CELL, flexShrink: 0, children: [barText(bar && bar.length > BAR_CELL ? bar.replace(/ \(\d+%\)$/, "") : bar)] }),
           ...(detail ? [detail] : []),
           ...(cause ? [Text({ key: "cause-line", bold: true, color: section.color, wrap: "wrap", children: [causeWaitText(cause, rootDir)] })] : []),
-          ...(activity.active ? [workingBadge()] : []),
+          ...(section.workingText ? [workingBadge(section.workingText)] : []),
           ...(lost ? [Text({ key: "lost", color: "red", bold: true, children: ["⚠ 끊긴 worker " + lost] })] : []),
           ...(noted ? [Text({ key: "noted", color: "red", bold: true, children: ["확인할 worker " + noted] })] : []),
           ...(stalled !== null ? [Text({ key: "stalled", color: "yellow", children: ["worker 없음 " + spanText(stalled)] })] : []),

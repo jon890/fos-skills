@@ -3,6 +3,19 @@ import { itemProgress, stepRows, prRowsAfter, waitReasons, waitCauses, waitCause
 import { rowViews, liveRowText } from "../pr-rows.ts"
 import { prNumbers } from "../pulls.ts"
 
+export const workingLabel = "작업 중"
+
+// 「7/10」 을 진행 표시줄 한 줄로 바꾼다. 형식이 틀리면 null.
+export function progressBar(progress: string, width = 20) {
+  const match = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(String(progress || ""))
+  if (!match) return null
+  const total = Number(match[2])
+  const done = Math.min(Number(match[1]), total)
+  if (!Number.isFinite(total) || total <= 0) return null
+  const filled = Math.round((done / total) * width)
+  return "█".repeat(filled) + "░".repeat(width - filled) + " " + done + "/" + total + " (" + Math.round((done / total) * 100) + "%)"
+}
+
 const styles = {
   doing: ["▶", "yellow", "진행 중", "warning"],
   decide: ["◆", "red", "결정 필요", "danger"],
@@ -147,7 +160,10 @@ export function boardCards(items: CardData[], open: ReadonlySet<string>, causes:
       const mutedTitle = status === "done"
       const showBar = status !== "done"
       const foldedProgress = !showBar && !expanded ? label + " " + data.progress : ""
-      return { ...data, mark, color, label, tone, toggle, expanded, rows, mutedTitle, showBar, foldedProgress, hasDetails: parts.length > 0 }
+      const bar = showBar ? progressBar(data.progress, 10) : null
+      const currentLine = status === "doing" && !expanded && data.summary ? "▶ " + data.summary : ""
+      const workingText = data.working && showBar ? workingLabel : ""
+      return { ...data, mark, color, label, tone, toggle, expanded, rows, mutedTitle, showBar, bar, currentLine, workingText, foldedProgress, hasDetails: parts.length > 0 }
     })
   const section = (status: Status) => cards.filter((c) => c.status === status)
   const doing = section("doing"),
