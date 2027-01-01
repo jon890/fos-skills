@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { changeUsage, firstUsage, validUsage, usageHold, authorize, requestKey, type TempRequest } from "./temp-lifecycle.ts"
+import { quiet, isolated, changeUsage, firstUsage, validUsage, usageHold, authorize, requestKey, type TempRequest } from "./temp-lifecycle.ts"
 
 const request: TempRequest = { task: "t", dispatch: "d", session: "s", purpose: "copy", request: "1" }
 const owner = { ...request, instance: "local", recipient: "review", until: "verify-end" }
@@ -32,4 +32,26 @@ test("다른 세션의 반납과 끝난 번호의 재사용을 막고 늦은 중
   assert.ok(validUsage(again, "one"))
   assert.ok(!validUsage({ ...again, generation: 1 }, "one"))
   assert.ok(!validUsage({ ...again, uses: [again.uses[0], again.uses[0]] }, "one"))
+})
+
+test("서비스 중지와 그룹 소멸 또는 자식 종료를 함께 확인하며 모순된 관측은 거부한다", () => {
+  const state = {
+    systemService: true,
+    dedicatedAccount: true,
+    privateDisk: true,
+    protectedRegistry: true,
+    noOtherWriters: true,
+    confined: true,
+    entryBlocked: true,
+    restartBlocked: true,
+    serviceStopped: true,
+    group: "present" as const,
+    events: "populated 0\nfrozen 0\n",
+  }
+  assert.ok(quiet(state))
+  for (const key of Object.keys(state)) assert.equal(quiet({ ...state, [key]: false }), false, key)
+  for (const events of ["", "populated 1", "populated 0\npopulated 1", "populated 0\nx", "populated 00"]) assert.equal(quiet({ ...state, events }), false)
+  assert.equal(quiet({ ...state, group: "removed" }), false)
+  assert.ok(quiet({ ...state, group: "removed", events: undefined }))
+  assert.equal(isolated(null), false)
 })

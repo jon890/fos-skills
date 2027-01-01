@@ -61,7 +61,7 @@
 | `store/workers/resume/launch-fail-<대기 id>/output.log` | 대기 목록에서 띄우다 실패한 실행의 전체 출력이며 실패 알림의 끝에 이 경로를 적는다. | [`launch-fail.schema.ts`](../skills/orch/scripts/loop/steps/launch-fail.schema.ts) |
 | `store/workers/stall-retries.json` | `state=error` 로 멈춘 worker 에게 상주 루프가 '계속 진행해' 를 보낸 횟수를 dispatch 마다 적는다. | [`stall-retries.schema.ts`](../skills/orch/scripts/lib/worker/stall-retries.schema.ts) |
 | `store/workers/temp-lifecycle-started` | 작업별 임시 폴더를 처음 발급할 때 등록부 유실을 알아볼 빈 표지를 만든다. | [`temp-lifecycle-started.schema.ts`](../skills/orch/scripts/lib/cleanup/temp-lifecycle-started.schema.ts) |
-| `store/workers/temp-lifecycle/registry.json` | 작업별 임시 폴더의 발급과 소유, 실물 표식, 사용과 예약 세대, 정리할 항목의 신원과 해시, 보관할 Git 객체, 삭제 순서와 다음 위치, 완료 상태를 기록한다. | [`temp-lifecycle.schema.ts`](../skills/orch/scripts/lib/cleanup/temp-lifecycle.schema.ts) |
+| `store/workers/temp-lifecycle/registry.json` | 작업별 임시 폴더의 발급과 소유, 실물 표식, 사용과 예약 세대, 정리할 항목의 신원과 해시, 보관할 Git 객체, 삭제 순서와 다음 위치, 완료 상태와 계정 배정 번호, 보류 사유, 재확인 시점, 알림 성공 여부를 기록한다. | [`temp-lifecycle.schema.ts`](../skills/orch/scripts/lib/cleanup/temp-lifecycle.schema.ts) |
 | `store/workers/temp-worktrees/<이름>.json` | `orch worktree temp-add` 로 만든 임시 워크트리를 누가 무엇에 쓰려고 어느 커밋으로 만들었고 언제 끝나는지 적는다. | [`temp-worktrees.schema.ts`](../skills/orch/scripts/lib/cleanup/temp-worktrees.schema.ts) |
 | `store/workers/verify-worktrees/<이름>.json` | 검증 하위 에이전트가 `orch worktree verify-add` 로 만든 워크트리를 누가 언제 어느 커밋으로 만들었는지 적는다. | [`verify-worktrees.schema.ts`](../skills/orch/scripts/lib/cleanup/verify-worktrees.schema.ts) |
 | `store/workers/work-assignments.json` | 저장소 안의 작업마다 최초 배정과 당시 크기, 그 작업을 맡은 Orca Task 와 dispatch 를 배열로 보존한다. | [`work-assignments.schema.ts`](../skills/orch/scripts/lib/launch/work-assignments.schema.ts) |

@@ -80,12 +80,41 @@ export function changeUsage(usage: Usage, action: Action, stopped: boolean): Usa
   return { generation, uses: usage.uses.map((u) => (u === old ? { ...u, ended: true } : u)) }
 }
 
-export function hold(reason: string, retry = "다음 점검"): TempDecision {
+export type TempHold = Extract<TempDecision, { ready: false }>
+
+export function hold(reason: string, retry = "다음 점검"): TempHold {
   return { ready: false, reason, retry }
 }
 
-export function usageHold(usage: Usage): TempDecision | null {
+export function usageHold(usage: Usage): TempHold | null {
   if (usage.uses.some((u) => !u.ended && u.kind === "use")) return hold("사용 중이거나 자식 종료 미확인", "마지막 반납")
   if (usage.uses.some((u) => !u.ended)) return hold("후속 작업 예약", "예약 해제")
   return null
+}
+
+// 실행 관리자가 시스템 서비스와 해당 작업 그룹에서 새로 읽은 값만 받는다.
+export type ServiceState = {
+  systemService: boolean
+  dedicatedAccount: boolean
+  privateDisk: boolean
+  protectedRegistry: boolean
+  noOtherWriters: boolean
+  confined: boolean
+  entryBlocked: boolean
+  restartBlocked: boolean
+  serviceStopped: boolean
+  group: "removed" | "present"
+  events?: string
+}
+
+export function isolated(state: ServiceState | null): boolean {
+  return state?.systemService === true && state.dedicatedAccount === true && state.privateDisk === true && state.protectedRegistry === true && state.noOtherWriters === true && state.confined === true
+}
+
+export function quiet(state: ServiceState | null): boolean {
+  if (!state || !isolated(state) || state.entryBlocked !== true || state.restartBlocked !== true || state.serviceStopped !== true) return false
+  if (state.group === "removed") return state.events === undefined
+  if (state.group !== "present" || typeof state.events !== "string") return false
+  const lines = state.events.trim().split("\n")
+  return lines.every((line) => /^[a-z_]+ [01]$/.test(line)) && lines.filter((line) => line.startsWith("populated ")).join() === "populated 0"
 }

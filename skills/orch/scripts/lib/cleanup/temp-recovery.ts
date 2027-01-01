@@ -5,7 +5,7 @@ import { lstatSync, readFileSync, readdirSync, rmdirSync, unlinkSync } from "nod
 import { basename, join } from "node:path"
 import { archivedObjects, copyObjects } from "./temp-git.ts"
 import { isObject, jsonEqual } from "../../core/json.ts"
-import { usageHold, type TempOwner } from "../../core/temp-lifecycle.ts"
+import { usageHold, type TempHold, type TempOwner } from "../../core/temp-lifecycle.ts"
 import { inspect, saved, type Observations, type Inventory } from "./temp-content.ts"
 import { parentIdentity, privateEntry } from "./temp-identity.ts"
 import { withTempRecord, type TempManager } from "./temp-lifecycle.ts"
@@ -113,15 +113,17 @@ function verifyPreservation(issue: Issue, manager: RecoveryManager, list: Invent
   }
 }
 
-export function recoverTemp(manager: RecoveryManager, id: string): "closed" | "held" {
+export function closedAndAbsent(issue: TempIssue): boolean {
+  if (issue.status !== "closed" || !issue.closedParent) return false
+  requireMatch(parentIdentity(issue.parent), issue.closedParent)
+  return !lstatSync(join(issue.parent, issue.id), { throwIfNoEntry: false })
+}
+
+export function recoverTemp(manager: RecoveryManager, id: string, onHold?: (reason?: TempHold) => void): "closed" | "held" {
   try {
     return withTempRecord(manager, id, (issue, persist) => {
       if (issue.status === "pending") return "held"
-      if (issue.status === "closed") {
-        if (!issue.closedParent) return "held"
-        requireMatch(parentIdentity(issue.parent), issue.closedParent)
-        return lstatSync(join(issue.parent, id), { throwIfNoEntry: false }) ? "held" : "closed"
-      }
+      if (issue.status === "closed") return closedAndAbsent(issue) ? "closed" : "held"
       if (usageHold(issue.usage)) return "held"
       const generation = issue.usage.generation
       const list = structuredClone(manager.inventory(id, { ...issue.owner }, generation))
@@ -135,7 +137,11 @@ export function recoverTemp(manager: RecoveryManager, id: string): "closed" | "h
       const actual = remaining(issue)
       let entries: Entry[], next: number, gitObjects: string[]
       if (issue.status === "active") {
-        if (!inspect(issue, manager, list, "locked").ready) return "held"
+        const decision = inspect(issue, manager, list, "locked")
+        if (!decision.ready) {
+          onHold?.(decision)
+          return "held"
+        }
         gitObjects = issue.owner.purpose === "copy" ? copyObjects(join(issue.parent, id, "use")) : []
         entries = actual
         next = 0
@@ -171,6 +177,7 @@ export function recoverTemp(manager: RecoveryManager, id: string): "closed" | "h
       return "closed"
     })
   } catch {
+    onHold?.()
     return "held"
   }
 }

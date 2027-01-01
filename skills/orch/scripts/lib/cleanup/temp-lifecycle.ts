@@ -65,7 +65,7 @@ function load(dir: string, started: string, initialize = false): Registry {
   if (initialize && !lstatSync(dir, { throwIfNoEntry: false }) && !lstatSync(started, { throwIfNoEntry: false })) {
     writeFileSync(started, "", { flag: "wx", mode: 0o600, flush: true })
     mkdirSync(dir, { mode: 0o700 })
-    return { version: 3, issues: [] }
+    return { version: 4, issues: [], bindings: [] }
   }
   privateEntry(started, "marker")
   if (lstatSync(started).size !== 0) throw new Error("발급 시작 표식이 손상됐다")
@@ -81,7 +81,26 @@ function save(dir: string, registry: Registry): void {
   renameSync(temp, join(dir, "registry.json"))
 }
 
-export function issueTemp(manager: TempManager, request: TempRequest): string {
+export function visitRegistry<T>(repo: string, work: (registry: Registry, saveChange: () => void) => T): T {
+  return writeState(repo, (state) => {
+    const dir = state.at("temp-lifecycle")
+    const started = state.at("temp-lifecycle-started")
+    return withOwnerLock(dir + ".lock", () => {
+      const registry = load(dir, started)
+      const before = structuredClone(registry)
+      return work(registry, () => {
+        if (!jsonEqual(before, load(dir, started))) throw new Error("점검 도중 등록부 변경")
+        save(dir, registry)
+      })
+    })
+  })
+}
+
+export function issueTemp(
+  manager: TempManager,
+  request: TempRequest,
+  assignment?: { account: string; lease: string; validate: (registry: Registry, owner: TempOwner) => void; register: (id: string, owner: TempOwner) => boolean },
+): string {
   return writeState(manager.repo, (state) => {
     const dir = state.at("temp-lifecycle")
     const started = state.at("temp-lifecycle-started")
@@ -89,6 +108,7 @@ export function issueTemp(manager: TempManager, request: TempRequest): string {
       const parent = parentIdentity(manager.parent)
       const owner = confirm(state, manager, request)
       const registry = load(dir, started, true)
+      assignment?.validate(registry, owner)
       const key = requestKey(owner)
       const old = registry.issues.find((i) => requestKey(i.owner) === key)
       const recheck = () => {
@@ -96,6 +116,8 @@ export function issueTemp(manager: TempManager, request: TempRequest): string {
         if (!jsonEqual(registry, load(dir, started))) throw new Error("발급 중 등록부가 바뀌었다")
       }
       if (old) {
+        const binding = registry.bindings.find((b) => b.id === old.id)
+        if (binding?.lease !== assignment?.lease || binding?.account !== assignment?.account) throw new Error("다른 배정의 요청이다")
         if (old.status !== "active" || old.usage.uses[0].ended) throw new Error("첫 사용이 끝났다")
         if (old.parent !== manager.parent || !jsonEqual(owner, old.owner)) throw new Error("등록된 소유 정보가 다르다")
         checkCopy(old)
@@ -105,6 +127,11 @@ export function issueTemp(manager: TempManager, request: TempRequest): string {
         return checkedUse(old)
       }
       const pending: TempIssue = { id: randomUUID(), status: "pending", owner, marker: randomUUID(), parent: manager.parent }
+      if (assignment) {
+        const { account, lease } = assignment
+        if (assignment.register(pending.id, { ...owner }) !== true) throw new Error("발급 번호 배정 실패")
+        registry.bindings.push({ account, lease, id: pending.id, notices: [] })
+      }
       registry.issues.push(pending)
       save(dir, registry)
       const active = createIssue(pending, parent)
@@ -125,7 +152,11 @@ export type RetentionManager = Pick<TempManager, "repo" | "parent" | "instance">
     stopped: (id: string, owner: TempOwner, action: Action) => { executionEnded: boolean; childrenEnded: boolean } | null
   }
 
-export function withTempRecord<T>(manager: Pick<TempManager, "repo" | "parent" | "instance">, id: string, work: (issue: TempIssue, persist: (next: TempIssue) => void) => T): T {
+export function withTempRecord<T>(
+  manager: Pick<TempManager, "repo" | "parent" | "instance"> & { validateLease?: (registry: Registry, id: string) => void },
+  id: string,
+  work: (issue: TempIssue, persist: (next: TempIssue) => void) => T,
+): T {
   return writeState(manager.repo, (state) => {
     const dir = state.at("temp-lifecycle")
     const started = state.at("temp-lifecycle-started")
@@ -134,11 +165,17 @@ export function withTempRecord<T>(manager: Pick<TempManager, "repo" | "parent" |
       const index = registry.issues.findIndex((i) => i.id === id)
       const issue = registry.issues[index]
       if (!issue || issue.parent !== manager.parent || issue.owner.instance !== manager.instance) throw new Error("활성 발급 미확인")
+      const checkLease = () => {
+        if (registry.bindings.some((b) => b.id === id) && !manager.validateLease) throw new Error("관리자 배정 확인 필요")
+        manager.validateLease?.(registry, id)
+      }
+      checkLease()
       const before = structuredClone(registry)
       // 인계하면 최초 배정은 사라진다. 이후에는 등록부와 실행 관리자가 소유를 확인한다.
       checkTrees(state, manager)
 
       const verify = () => {
+        checkLease()
         if (!jsonEqual(before, load(dir, started))) throw new Error("검사 도중 등록부 변경")
       }
       const result = work(issue, (next) => {
@@ -163,7 +200,7 @@ function locked<T>(manager: RetentionManager, id: string, work: (issue: ActiveIs
 }
 
 // ready는 이 세대에서의 모의 판정이다. 배타 검사나 삭제 허가로 저장하지 않는다.
-export function assessTemp(manager: RetentionManager, id: string, action: Action): TempDecision {
+export function assessTemp(manager: RetentionManager, id: string, action: Action, onFailure?: () => void): TempDecision {
   try {
     const snapshot = locked(manager, id, (issue, saveChange) => {
       if (manager.authorized(id, { ...issue.owner }, { ...action }) !== true) throw new Error("실행과 세션 미확인")
@@ -186,6 +223,7 @@ export function assessTemp(manager: RetentionManager, id: string, action: Action
       return inspect(issue, manager, list, "locked")
     })
   } catch {
+    onFailure?.()
     return hold("발급 기록이나 종료, 내용 확인 실패")
   }
 }
