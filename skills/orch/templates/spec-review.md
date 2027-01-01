@@ -28,9 +28,12 @@ permissions: [review-comment]
 ## 할 일
 
 1. worker 는 fetch 하지 않고 준비된 HEAD(PR head)를 리뷰한다. 브랜치를 만들거나 `git fetch origin pull/{{N}}/head` 를 부르지 않는다.
-   등록할 때 PR 의 지금 HEAD 가 준비된 HEAD 와 다르면 그 사이 커밋을 본다. 기준 브랜치 merge 만 더한 HEAD 면 묻지 않고 그대로 진행해 지금 PR 에 등록한다.
-   자동 머지가 그런 HEAD 에 앞 판정을 인정한다. `git log --no-merges <준비된 HEAD>..<지금 HEAD> --not origin/<기준 브랜치>` 가 비었으면 merge 만 더한 것이다. 이 확인에 필요한 fetch 는 해도 된다.
-   다른 커밋이 끼었으면 ask 로 알린다.
+
+   - Claude 리뷰 실패로 맡은 Codex 리뷰는 등록 전에 HEAD와 검토 범위를 다시 확인한다. 기준 브랜치 merge만 있어도 SHA나 범위가 달라졌으면 등록을 보류하고 작업반장에게 알린다.
+   - 일반 리뷰를 등록할 때 PR 의 지금 HEAD 가 준비된 HEAD 와 다르면 그 사이 커밋을 본다. 기준 브랜치 merge 만 더한 HEAD 면 묻지 않고 그대로 진행해 지금 PR 에 등록한다.
+     자동 머지가 그런 HEAD 에 앞 판정을 인정한다. `git log --no-merges <준비된 HEAD>..<지금 HEAD> --not origin/<기준 브랜치>` 가 비었으면 merge 만 더한 것이다. 이 확인에 필요한 fetch 는 해도 된다.
+     다른 커밋이 끼었으면 ask 로 알린다.
+
 2. `## 범위` 절이 정한 변경과 그 호출 쪽을 읽고 정확성, 회귀, 누락된 테스트와 문서를 본다. 코드를 고치거나 커밋하지 않는다.
 3. 등록하기 전에 `pr-review` 스킬의 `checkout_pr.ts --check {{N}}` 으로 누구의 PR 인지 확인한다.
    0(내 PR)이면 바로 등록한다. 4(다른 사람의 PR)나 5(확인하지 못함)면 `content-preview` 스킬로 미리보기를 만들고, `orch worker ask` 로 그 경로를 보내 사용자가 확인했다는 답을 받은 뒤에만 등록한다.
