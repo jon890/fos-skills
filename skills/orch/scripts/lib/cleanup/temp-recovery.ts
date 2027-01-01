@@ -3,7 +3,8 @@
 import { createHash } from "node:crypto"
 import { lstatSync, readFileSync, readdirSync, rmdirSync, unlinkSync } from "node:fs"
 import { basename, join } from "node:path"
-import { jsonEqual } from "../../core/json.ts"
+import { archivedObjects, copyObjects } from "./temp-git.ts"
+import { isObject, jsonEqual } from "../../core/json.ts"
 import { usageHold, type TempOwner } from "../../core/temp-lifecycle.ts"
 import { inspect, saved, type Observations, type Inventory } from "./temp-content.ts"
 import { parentIdentity, privateEntry } from "./temp-identity.ts"
@@ -90,6 +91,16 @@ function removeOne(issue: Issue, entries: Map<string, Entry>, item: Entry): void
   }
 }
 
+function ordered(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(ordered)
+  if (!isObject(value)) return value
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, ordered(value[key])]),
+  )
+}
+
 function verifyPreservation(issue: Issue, manager: RecoveryManager, list: Inventory): void {
   requireMatch(manager.inventory(issue.id, { ...issue.owner }, issue.usage.generation), list)
   for (const file of list.files) {
@@ -115,21 +126,23 @@ export function recoverTemp(manager: RecoveryManager, id: string): "closed" | "h
       const generation = issue.usage.generation
       const list = structuredClone(manager.inventory(id, { ...issue.owner }, generation))
       if (!list) return "held"
-      const inventoryHash = checksum(list)
+      const inventoryHash = checksum(ordered(list))
       const prove = () => {
         const proof = manager.prove(id, { ...issue.owner }, generation, inventoryHash)
         if (proof?.pid !== process.pid || proof.exclusive !== true || proof.childrenEnded !== true || proof.preservationPinned !== true) throw new Error("배타 실행 미확인")
       }
       prove()
       const actual = remaining(issue)
-      let entries: Entry[], next: number
+      let entries: Entry[], next: number, gitObjects: string[]
       if (issue.status === "active") {
         if (!inspect(issue, manager, list, "locked").ready) return "held"
+        gitObjects = issue.owner.purpose === "copy" ? copyObjects(join(issue.parent, id, "use")) : []
         entries = actual
         next = 0
       } else {
         const journal = issue.journal
         requireMatch(inventoryHash, journal.inventoryHash)
+        gitObjects = journal.gitObjects
         entries = journal.entries
         next = journal.next
         // 오직 삭제 직전으로 기록한 항목만 결과 기록 없이 사라질 수 있다.
@@ -141,10 +154,11 @@ export function recoverTemp(manager: RecoveryManager, id: string): "closed" | "h
       const base = { id, owner, marker, parent }
       const start = next
       for (; next < entries.length; next++) {
-        const row = { ...base, identity, usage, firstUse, status: "removing" as const, journal: { entries, next, inventoryHash } }
+        const row = { ...base, identity, usage, firstUse, status: "removing" as const, journal: { entries, next, inventoryHash, gitObjects } }
         prove()
         if (next === start) {
           verifyPreservation(issue, manager, list)
+          if (owner.purpose === "copy" && (!list.repository || !archivedObjects(parent, list.repository, gitObjects))) return "held"
           requireMatch(remaining(issue), entries.slice(next))
         }
         persist({ ...row, checksum: checksum(row) })

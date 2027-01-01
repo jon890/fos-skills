@@ -397,7 +397,7 @@ test("마지막 PR 조회에서 외부 보관본만 바뀌어도 본문을 남�
 })
 
 test("참조를 한 파일에 묶은 복사본은 모든 객체가 별도로 보존된 때만 반납 판정을 통과한다", () => {
-  const w = setup("copy")
+  const w = cleanupFixture("copy")
   const archive = join(w.root, "archive")
   w.inventory.repository = archive
   for (const dir of [archive, w.use]) mkdirSync(join(dir, ".git", "objects"), { recursive: true })
@@ -442,6 +442,13 @@ test("참조를 한 파일에 묶은 복사본은 모든 객체가 별도로 보
   w.manager.inventory = () => w.inventory
   unique = "b".repeat(40) + "\n"
   assert.equal(w.assess(check).ready, false)
+  unique = ""
+  assert.equal(traceRemoval(w, [], "after:b"), "held")
+  stored = "f".repeat(40) + "\n"
+  assert.equal(w.run(), "held", "재시작 뒤 보관 참조에서 원래 객체를 찾을 수 없다")
+  assert.ok(existsSync(join(w.use, ".git", "objects", "sample")))
+  stored = commit
+  assert.equal(w.run(), "closed")
 })
 
 test("인계로 최초 배정이 사라져도 종료를 확인해 반납하고 현재 워크트리와 겹치면 보류한다", () => {
@@ -478,14 +485,14 @@ test("최종 목록을 읽는 도중 열린 PR 본문이 바뀌면 보류한다"
 
 const proof = { pid: process.pid, exclusive: true, childrenEnded: true, preservationPinned: true }
 
-function cleanupFixture() {
-  const w = setup()
+function cleanupFixture(purpose: TempRequest["purpose"] = "home") {
+  const w = setup(purpose)
   mkdirSync(join(w.use, "dir"))
   for (const name of ["dir/a", "dir/b"]) {
     writeFileSync(join(w.use, name), name)
     w.inventory.files.push({ name, kind: "input", hash: createHash("sha256").update(name).digest("hex") })
   }
-  const manager: RecoveryManager = { ...w.manager, prove: () => proof }
+  const manager: RecoveryManager & RetentionManager = Object.assign(w.manager, { prove: () => proof })
   const folder = dirname(w.use)
   const run = () => {
     const cwd = process.cwd()
@@ -704,4 +711,12 @@ test("같은 배정에서 발급 건이 하나라도 남으면 관리자는 재�
   )
   assert.equal(canReassign(), true)
   assert.equal(readFileSync(second, "utf8"), "유지")
+})
+
+test("재시작 뒤 같은 목록을 다른 키 순서로 읽어도 정리를 이어 간다", () => {
+  const w = cleanupFixture()
+  w.assess()
+  assert.equal(traceRemoval(w, [], "after:b"), "held")
+  w.manager.inventory = () => ({ files: w.inventory.files.map(({ kind, hash, name }) => ({ kind, hash, name })) })
+  assert.equal(w.run(), "closed")
 })

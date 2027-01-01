@@ -5,7 +5,7 @@ import { firstUsage, validUsage, type Usage, label, requestKey, validOwner, type
 
 export const STORED = {
   path: "store/workers/temp-lifecycle/registry.json",
-  summary: "작업별 임시 폴더의 발급과 소유, 실물 표식, 사용과 예약 세대, 정리할 항목의 신원과 해시, 삭제 순서와 다음 위치, 완료 상태를 기록한다.",
+  summary: "작업별 임시 폴더의 발급과 소유, 실물 표식, 사용과 예약 세대, 정리할 항목의 신원과 해시, 보관할 Git 객체, 삭제 순서와 다음 위치, 완료 상태를 기록한다.",
   cleanup: "중단한 발급은 보류하고 종료 기록도 남겨 같은 번호를 다시 쓰지 않는다.",
 }
 
@@ -13,7 +13,7 @@ export const STORED = {
 export type Identity = { dev: string; ino: string; birthtimeNs: string; uid: string }
 export type Entry = { name: string; identity: Identity; mode: string; hash: string | null }
 type Issued = { firstUse: string; usage: Usage; identity: { parent: Identity; folder: Identity; marker: Identity; use: Identity } }
-export type Journal = { entries: Entry[]; inventoryHash: string; next: number }
+export type Journal = { entries: Entry[]; gitObjects: string[]; inventoryHash: string; next: number }
 export type TempIssue = {
   id: string
   owner: TempOwner
@@ -40,6 +40,12 @@ function validJournal(row: Record<string, unknown>): boolean {
   const { checksum: digest, ...data } = row
   const j = row.journal
   if (!isObject(j) || !Array.isArray(j.entries) || typeof j.next !== "number" || !Number.isSafeInteger(j.next) || j.next < 0 || j.next >= j.entries.length || digest !== checksum(data)) return false
+  if (
+    !Array.isArray(j.gitObjects) ||
+    !j.gitObjects.every((id) => typeof id === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id)) ||
+    (isObject(row.owner) && (row.owner.purpose === "copy") !== j.gitObjects.length > 0)
+  )
+    return false
   const names = new Set<string>()
   for (const e of j.entries) {
     if (!isObject(e) || typeof e.name !== "string" || names.has(e.name) || !identity(e.identity) || typeof e.mode !== "string" || !(e.hash === null || typeof e.hash === "string")) return false
