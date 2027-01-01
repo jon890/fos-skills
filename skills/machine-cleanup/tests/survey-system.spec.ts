@@ -666,3 +666,12 @@ test("부분 출력이나 엉뚱한 경로만 오면 모두 미확인이고 실�
   box.builtin("du", () => ({ stdout: "0\t" + file + "\n" }))
   assert.match(box.run("survey_system", ["--trash-only"]).stdout, /1개 +0K +확인한 합계 \(미확인 0개\)/)
 })
+
+test("휴지통이 아직 없는 맥도 기본 조사는 빈 승인 목록을 새로 저장한다", () => {
+  const { box } = setup()
+  const out = join(box.root, "empty.json")
+  const done = box.run("survey_system", ["--trash-json-out", out])
+  assert.equal(done.code, 0)
+  assert.deepEqual(JSON.parse(readFileSync(out, "utf8")).items, [])
+  assert.equal(box.run("survey_system", ["--trash-only", "--trash-json-out", out]).code, 1)
+})

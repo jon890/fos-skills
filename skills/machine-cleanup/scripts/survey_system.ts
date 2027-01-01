@@ -535,13 +535,16 @@ function surveyTrash(jsonOut?: string): number {
   const trash = osJoin(home(), ".Trash")
   let names: string[]
   try {
-    if (!lstatSync(trash).isDirectory()) throw new Error("휴지통이 폴더가 아니다")
-    names = readdirSync(trash).sort(pyStrCompare)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    const folder = lstatSync(trash, { throwIfNoEntry: false })
+    if (!folder) {
       write(1, "~/.Trash 없음\n")
-      return jsonOut === undefined ? 0 : 1
+      if (jsonOut === undefined) return 0
+      names = []
+    } else {
+      if (!folder.isDirectory()) throw new Error("휴지통이 폴더가 아니다")
+      names = readdirSync(trash).sort(pyStrCompare)
     }
+  } catch (error) {
     write(2, `~/.Trash 항목을 읽지 못했다: ${osErrorMessage(error)}\n`)
     return 1
   }
