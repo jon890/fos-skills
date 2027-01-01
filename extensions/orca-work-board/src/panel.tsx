@@ -3,14 +3,15 @@ import { boardWindow, type Choice, type Question, type SelectionError } from "..
 import type { ApprovalView, Decision, Proof, Action, Outcome, Answer, BoardView, Results, Line, Query, Ref } from "../../../modules/work-board/panel.ts"
 
 const errors = {
-  missing: "저장소 등록이 바뀌었습니다. 다시 선택하세요.",
+  missing: "선택한 저장소를 찾을 수 없습니다. 다시 선택하세요.",
   denied: "이 저장소를 읽을 권한이 없습니다.",
   changed: "조회 중 내용이 바뀌었습니다. 다시 확인합니다.",
   unavailable: "연결을 확인할 수 없습니다. 다시 시도합니다.",
 }
 type Rendered = Pick<BoardView, "history" | "attention"> & { warnings: string[]; results: Results }
-type State = { choices: Choice[]; selected?: Choice; error?: SelectionError; view?: Rendered }
-const state = atom<State>({ choices: [] })
+type Loading = "저장소 목록 불러오는 중" | "작업 불러오는 중" | "갱신 중"
+type State = { loading?: Loading; choices: Choice[]; selected?: Choice; error?: SelectionError; view?: Rendered }
+const state = atom<State>({ choices: [], loading: "저장소 목록 불러오는 중" })
 let refresh: (key?: string) => Promise<void>
 
 const messages: Record<Outcome, string> = {
@@ -391,16 +392,19 @@ export function setup(ctx: PanelContext) {
     const controller = new AbortController()
     current = controller
     const { signal } = controller
-    if (key) {
+    const previous = read(state)
+    if (key && key !== previous.selected?.key) {
       approvals.reset()
       board.select(key)
     }
-    function publish(view?: Rendered) {
+    let emptyList = false
+    function publish(view?: Rendered, loading?: Loading) {
       if (signal.aborted) return
       const { choices, selected, error } = board.state()
-      set(state, { choices, selected, error, view })
+      set(state, { choices, selected, error: emptyList && error === "missing" ? undefined : error, view, loading })
     }
-    if (key) publish()
+    if (previous.view && (!key || key === previous.selected?.key)) set(state, { ...previous, loading: "갱신 중" })
+    else publish(undefined, board.state().selected ? "작업 불러오는 중" : "저장소 목록 불러오는 중")
     async function load<T>(command: { part: "list" } | { part: "results"; repo: Ref }) {
       for (let attempt = 0; attempt < 2; attempt++) {
         let cursor: string | null = null
@@ -424,12 +428,18 @@ export function setup(ctx: PanelContext) {
     try {
       await board.refresh(async () => {
         const list = await load<Choice[]>({ part: "list" })
-        return list.ok ? { ok: true, repos: list.data } : list
+        if (!list.ok) return list
+        const repos = list.data.filter((repo) => repo.main)
+        // 선택을 잃은 기록은 유지하되 후보가 없을 때는 메인 열기를 안내한다.
+        emptyList = repos.length === 0
+        return { ok: true, repos }
       })
       if (signal.aborted) return
-      if (!board.state().ready) {
+      const listed = board.state()
+      if (!listed.ready) {
         approvals.reset()
-        publish()
+        if (!listed.selected || listed.error) return publish()
+        publish(undefined, "작업 불러오는 중")
       }
       let results: Results = { history: [], sources: {} }
       await board.read(
@@ -514,7 +524,7 @@ function line(row: Line, index: number) {
 }
 
 export default function Panel() {
-  const { choices, selected, error, view } = read(state)
+  const { choices, selected, error, view, loading } = read(state)
   return (
     <Stack gap="md">
       <Row justify="between">
@@ -523,21 +533,15 @@ export default function Panel() {
           새로고침
         </Button>
       </Row>
-      <Select
-        label="저장소"
-        placeholder="저장소 선택"
-        value={selected?.key ?? ""}
-        onChange={(key) => refresh(key)}
-        options={choices.map((row) => ({ value: row.key, label: row.label + (row.main ? "" : " · 메인 없음") }))}
-      />
-      {error ? (
+      <Select label="저장소" placeholder="저장소 선택" value={selected?.key ?? ""} onChange={(key) => refresh(key)} options={choices.map((row) => ({ value: row.key, label: row.label }))} />
+      {loading ? (
+        <Text>{loading}</Text>
+      ) : error ? (
         <Text tone="danger">{errors[error]}</Text>
       ) : !choices.length ? (
-        <Text>등록된 저장소가 없으면 메인을 열어 주세요.</Text>
+        <Text>열린 메인이 없습니다. 저장소에서 메인을 열어 주세요.</Text>
       ) : !selected ? (
         <Text>조회할 저장소를 선택하세요.</Text>
-      ) : !selected.main ? (
-        <Text tone="warning">열린 메인이 없습니다. 등록된 내역만 표시합니다.</Text>
       ) : null}
       {view && selected ? (
         <Stack gap="sm">

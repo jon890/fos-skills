@@ -7,7 +7,10 @@ export default defineCheck({
       "plugin.request": ({ input }: { input: Query }) => {
         const data =
           input.part === "list"
-            ? [{ key: "a", label: "검사 저장소", version: "v", main: true, readable: true, approvalScope: "home" }]
+            ? [
+                { key: "b", label: "닫힌 저장소", version: "v", main: false, readable: true, approvalScope: null },
+                { key: "a", label: "검사 저장소", version: "v", main: true, readable: true, approvalScope: "home" },
+              ]
             : input.part === "results"
               ? { history: [], sources: {} }
               : {
