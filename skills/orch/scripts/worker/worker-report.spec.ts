@@ -97,8 +97,8 @@ async function invoke(args: string[], out = SENT, rc = 0, cwd?: string, given: N
   const pr = args.includes("--ready") ? args[args.indexOf("--ready") + 1] : undefined
   const failure = { kind: "exit", code: Number(fails), stderr: "gh failed\n" } as const
   const memory = memoryOf({
-    state: { prs: facts && pr ? { [pr]: JSON.parse(facts) } : {} },
-    failures: fails ? { "pulls.viewJson": [failure, failure, failure] } : {},
+    state: { requiredChecks: { main: JSON.parse(given.BASE_CHECKS ?? "[]") }, prs: facts && pr ? { [pr]: JSON.parse(facts) } : {} },
+    failures: fails ? { "pulls.viewJson": [failure, failure, failure] } : given.RULES_FAIL ? { "repos.requiredChecks": [{ ...failure, code: 1 }] } : {},
   } as Parameters<typeof memoryOf>[0])
   const env: Record<string, string | undefined> = {
     ORCA,
@@ -772,4 +772,27 @@ test("라벨과 변경 경로가 요구하는 검사 결과가 빠지면 준비�
   assert.deepEqual([orcaLog, recordEvents(tmp, "feat/x")], [[], []])
   current.requiredChecks.push({ name: "integration", head: SHA, conclusion: "SUCCESS" })
   assert.equal((await send()).status, 0)
+})
+
+test("기준 브랜치의 필수 검사 누락과 규칙 조회 실패를 막고 목록을 명시하면 규칙을 조회하지 않는다", async () => {
+  const current = evidence(42, SHA, "feat/x")
+  const facts = { baseRefName: "main", headRefOid: SHA, url: "https://github.com/owner/repo/pull/42", isCrossRepository: false }
+  const send = (rulesFail = false) =>
+    withReviewSource({ trust, read: () => current }, () =>
+      report(["--ready", "42", "--head", SHA], SENT, 0, undefined, { PR_FACTS: JSON.stringify(facts), BASE_CHECKS: JSON.stringify(["CI", "integration"]), RULES_FAIL: rulesFail ? "1" : undefined }),
+    )
+  const missing = await send()
+  assert.equal(missing.status, 1, missing.stderr)
+  assert.match(missing.stderr, /필수 검사/)
+  assert.equal((await send(true)).status, 1)
+  assert.deepEqual([orcaLog, recordEvents(tmp, "feat/x")], [[], []])
+  writeFileSync(join(tmp, "config.json"), JSON.stringify({ queue: { required: [] } }))
+  assert.equal((await send()).status, 1)
+  writeFileSync(join(tmp, "config.json"), JSON.stringify({ queue: { required: ["CI"] } }))
+  const explicit = await send(true)
+  assert.equal(explicit.status, 0, explicit.stderr)
+  assert.equal(
+    explicit.calls.some((c) => c.method === "repos.requiredChecks"),
+    false,
+  )
 })

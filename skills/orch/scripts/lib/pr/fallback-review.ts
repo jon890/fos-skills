@@ -2,6 +2,7 @@
 import { readKeys } from "../../core/config-zone.ts"
 import { rulesRequire } from "../../core/checks.ts"
 import { requiredRulesOf } from "../../core/queue-settings.ts"
+import { ruleChecks } from "../github/gh.ts"
 import { loadConfig } from "../config.ts"
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { ReviewEvidence, ReviewTrust } from "../../core/fallback-review.ts"
@@ -23,11 +24,18 @@ export function reviewTrust(): ReviewTrust | undefined {
 
 export function readReviewEvidence(repo: string, pr: number): Fact<ReviewEvidence> {
   try {
-    const value = sources.getStore()?.read(repo, pr)
-    if (value && Array.isArray(value.labels) && Array.isArray(value.files)) {
+    const source = sources.getStore()
+    const value = source?.read(repo, pr)
+    if (source && value && Array.isArray(value.labels) && Array.isArray(value.files)) {
       const config = loadConfig(repo)
       const configured = readKeys(config, "queue", ["required"], { reader: "required-names" }).required
-      const names = typeof configured === "string" ? configured.split(",").filter(Boolean) : (configured ?? [])
+      let names: string[]
+      if (configured === undefined) {
+        const [host, owner, name] = source.trust.repository.split("/")
+        const rules = ruleChecks(host, owner + "/" + name, value.current.baseBranch, { reportDetails: true })
+        if (!rules.ok || rules.planLimited) return { ok: false, error: "기준 브랜치의 필수 검사 규칙을 확인하지 못했다" }
+        names = rules.names
+      } else names = typeof configured === "string" ? configured.split(",").filter(Boolean) : configured
       const ruled = rulesRequire(requiredRulesOf(config), value.labels, value.files)
       if (![...names, ...ruled].every((name) => value.requiredChecks.some((row) => row.name === name))) return { ok: false, error: "현재 PR의 필수 검사 결과가 빠졌다" }
       return { ok: true, value, head: value.current.head }

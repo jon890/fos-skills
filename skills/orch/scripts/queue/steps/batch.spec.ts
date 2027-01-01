@@ -61,6 +61,31 @@ function assertClean(w: World, text: string): void {
   )
 }
 
+test("묶음 머지 직전에 기준 브랜치에 필수 검사가 추가되면 결과가 없는 구성 PR을 막는다", async (t) => {
+  const w = batchWorld(t, { prs: [1, 2, 3], config: { queue: { batch: { enabled: true, risky_paths: ["src/auth/**"] } } } })
+  let changed = false
+  collect(w, "before-merge", () => {
+    changed = true
+    return 0
+  })
+  const r = await withReviewSource(
+    {
+      trust,
+      read: (_, n) => {
+        const e = evidence(n, String(w.pr(n).headRefOid), "feat/" + n)
+        e.requiredChecks.push({ name: "Tests", head: e.current.head, conclusion: "SUCCESS" })
+        if (n === 2 && changed) w.github.state.requiredChecks.main = ["Tests", "integration"]
+        if (n !== 2) e.requiredChecks.push({ name: "integration", head: e.current.head, conclusion: "SUCCESS" })
+        return e
+      },
+    },
+    () => w.run("--batch", "1", "2", "3"),
+  )
+  assert.equal(changed, true, r.text)
+  assert.equal(w.pr(2).state, "OPEN", r.text)
+  assert.match(r.stdout, /현재 PR의 필수 검사 결과가 빠졌다/, r.text)
+})
+
 test("묶음 머지 직전 한 구성 PR의 차단 지적이 다시 열리면 해당 PR을 뺀다", async (t) => {
   const w = batchWorld(t, { prs: [1, 2, 3] })
   let reopened = false
