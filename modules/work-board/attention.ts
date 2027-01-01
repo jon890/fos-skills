@@ -92,7 +92,7 @@ export function directActions(items, open) {
 export function blockedWork(prs, clouds, groupOf, now: number) {
   const failures = prs.filter((pr) => groupOf(pr) === "fail")
   const failingPrs = failures.filter((pr) => !detailReason(pr))
-  const lookClouds = (clouds?.sessions ?? []).filter((row) => cloudNeedsLook(row, prs) && !failures.some((pr) => pr.number === row.pr))
+  const lookClouds = (clouds?.sessions ?? []).filter((row) => cloudNeedsLook(row, prs) && !failingPrs.some((pr) => pr.number === row.pr))
   return {
     lookClouds,
     lines: [

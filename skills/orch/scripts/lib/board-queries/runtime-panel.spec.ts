@@ -1,3 +1,4 @@
+import { cloudRow } from "../../../tests/helpers/cloud-world.ts"
 import { withOutside } from "../github/outside.ts"
 import { scheduleParts, scheduleDetail, updateSchedules, visibleSchedules, scheduleDays, scheduleSoon } from "../../../../../modules/work-board/view/schedules.ts"
 import assert from "node:assert/strict"
@@ -256,7 +257,11 @@ test("기존 창처럼 승인과 겹치는 직접 단계는 한 번만 보이고
   assert.equal(detail(cards[4]).match(/로그인/g)?.length, 1)
   assert.match(detail(cards[0]), /후속/)
   assert.match(detail(cards[2]), /1\/3[\s\S]*기능 spec[\s\S]*PR1 조회 연결 · 계획 전 · 기다림: 확인[\s\S]*배포 확인/)
+  const review = { head: "old", at: Date.parse("2026-01-01T00:00:00Z"), count: 1, outcome: "failed" as const, result: "검토" }
+  writeFileSync(join(root, ".orch/state/cloud-sessions.json"), JSON.stringify([cloudRow("review", root, { state: "pr-open", pr: 9, problems: { review } })]))
   const changed = await runView()
+  assert.equal(changed.attention.filter((row) => row.title.includes("막힌 클라우드 작업 1개")).length, 1)
+  assert.ok(changed.cloud?.counts.includes("코디네이터가 처리 중 1"))
   assert.equal(changed.cards!.find((c) => c.id === "work")!.title, "작업")
   assert.match(detail(changed.cards!.find((c) => c.id === "work")), /답 기다림/)
   assert.doesNotMatch(JSON.stringify(changed), /내부 전달 사항|ctx_a|term_a|run_a/)
