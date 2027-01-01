@@ -1,7 +1,7 @@
 import { cloudCounts } from "../../../../../modules/work-board/view/sections.ts"
 import { checkSummary, mergeLine, verificationOf, CLOUD_STATES, PROBLEMS, stuckProblems } from "../../../../../modules/work-board/pulls.ts"
 import { createHash } from "node:crypto"
-import { cardData, sharedWaits, blockedPulls } from "../../../../../modules/work-board/view/index.ts"
+import { pullFailure, failedCheck, syncSummary, cardData, sharedWaits, blockedPulls } from "../../../../../modules/work-board/view/index.ts"
 import { prMovedAt, longStuckText } from "../../../../../modules/work-board/pulls.ts"
 import { commandText, readPressSignal } from "../board/approvals.ts"
 import { approvalRefusal, belongsToRepo, runtimeApprovals, unsafeDetails } from "./approval/runtime.ts"
@@ -15,6 +15,7 @@ import type { BoardView, Line, Results } from "../../../../../modules/work-board
 import { board, approvalEntries, approvals, boardView, clouds, decisions } from "../../dashboard/board-data/source.ts"
 import { activity as readActivity, failed, display, type Target } from "../../dashboard/board-data/live.ts"
 import { Denied } from "../../dashboard/board-data/plan.ts"
+import { outside, withOutside } from "../github/outside.ts"
 import { pulls } from "../../dashboard/board-data/prs.ts"
 import { git, mainCheckout } from "../git.ts"
 import { run, withRunCwd, withRunDeadline, withRun, runProcess, type Runner } from "../proc.ts"
@@ -75,31 +76,8 @@ export function roundView(target: Target, file: string, base?: string): Results[
   if (!existsSync(file)) return
   const round = readRefreshRound(refreshStore(file, target.root, base))
   if (!round) return
-  const show = display(target)
-  const phases = { reading: "자료 조회 중", tasks: "업무 확인 중", applying: "결과 반영 중", conditions: "조건 확인 중", finished: "동기화 완료", interrupted: "동기화 중단" }
-  const running = round.phase !== "finished" && round.phase !== "interrupted"
-  const failed = !running && !!(round.error || round.missed.length || round.phase === "interrupted")
-  const summary = round.summary
-  const detail = [
-    show(round.error),
-    summary && "마지막 확인 " + localTime(summary.at),
-    summary && "확인 " + summary.checked + "건 · 닫음 " + summary.closed + "건 · 마지막 성공 " + (localTime(summary.success) || "기록 없음"),
-    ...round.missed.map((row) =>
-      [show(row.key), row.status === "failed" ? "실패" : "보류", show(row.reason), "마지막 확인 " + (row.at === undefined ? "기록 없음" : localTime(new Date(row.at).toISOString()))]
-        .filter(Boolean)
-        .join(" · "),
-    ),
-  ]
-  return {
-    running,
-    failed,
-    line: {
-      label: "동기화",
-      tone: running ? "accent" : failed ? "danger" : "success",
-      title: failed && round.phase === "finished" ? "일부 또는 전체 실패" : phases[round.phase],
-      detail: detail.filter(Boolean).join("\n"),
-    },
-  }
+  const { running, failed, lines, details } = syncSummary(round)
+  return { startedAt: round.start, running, failed, line: { label: "동기화", tone: running ? "accent" : failed ? "danger" : "success", title: lines.join("\n"), detail: details.join("\n") } }
 }
 
 function results(target: Target): Results {
@@ -228,8 +206,9 @@ export async function panelView(target: PanelTarget, now = Date.now(), provided?
   const openApprovals = entries?.filter((card) => card.state === "open" && (!card.item || source.items.some((item) => item.id === card.item))) ?? null
   const observed = await readActivity(target, { openApprovals, includeQuestions: true }).catch((error) => {
     failed(error)
-    return { active: [], answering: new Set<string>(), pending: [], partial: true, limited: false, show: display(target) }
+    return { gaps: [{ run: "", cause: "workers" as const }], active: [], answering: new Set<string>(), pending: [], partial: true, limited: false, show: display(target) }
   })
+  const gaps = observed.gaps.map(({ run, cause, ...gap }) => ({ ...gap, run: String(target.runs.indexOf(run)), cause }))
   if (target.runs.length && entries) {
     try {
       const visible: Awaited<ReturnType<typeof readActivity>>["pending"] = []
@@ -250,7 +229,8 @@ export async function panelView(target: PanelTarget, now = Date.now(), provided?
       })
     } catch (error) {
       failed(error)
-      sources.질문 = "결정 질문을 확인하지 못했습니다."
+      gaps.push({ run: "", cause: "questions" })
+      sources.질문 = "활동 조회 누락"
       observed.active = []
     }
   }
@@ -264,6 +244,10 @@ export async function panelView(target: PanelTarget, now = Date.now(), provided?
     return null
   })
   if (!sources.작업 && view?.state === "partial") sources.작업 = view.message
+  // 작업과 질문의 접근 제한 표시는 유지하고 화면에서는 같은 누락을 한 번만 설명한다.
+  if (source.partial) gaps.push({ run: "", cause: "ownership" })
+  if (view?.state === "partial" && (source.partial || observed.partial || cloud.error)) sources.작업 = "활동 조회 누락"
+  if (gaps.length && (source.partial || observed.partial || observed.limited) && sources.질문) sources.질문 = "활동 조회 누락"
   const show = display(target)
   const liveById = new Map(view?.data.map((item) => [item.id, item]))
   const projected = source.items.map((item) => {
@@ -274,10 +258,23 @@ export async function panelView(target: PanelTarget, now = Date.now(), provided?
   let repository: string | null = null
   let open: ReturnType<typeof pulls>["open"] = []
   let states = new Map()
+  // 조회 계층은 열람할 수 없는 자료를 모두 차단한다. 실패 본문은 버리고 확인된 조치만 보관한다.
+  let failure = pullFailure("")
+  const github = outside()
   try {
-    const result = pulls(target, source.items)
+    const result = withOutside(
+      {
+        refreshPage(...args) {
+          const reply = github.refreshPage(...args)
+          if (reply.code) failure = pullFailure(reply.stderr)
+          return reply
+        },
+      },
+      () => pulls(target, source.items),
+    )
     const { data, partial } = result
 
+    if (partial) gaps.push({ run: "", cause: "pulls" })
     sources.PR = partial ? "일부 PR을 확인하지 못했습니다." : null
     const status = { ...queue, verifications: readBoardVerifications(root, result.open) }
     states = new Map(result.open.map((pr) => [pr.number, openPrStatus(pr, status, cloud)]))
@@ -318,13 +315,15 @@ export async function panelView(target: PanelTarget, now = Date.now(), provided?
         ...line,
         number: row.number,
         author: show(pr.author),
+        failedCheck: failedCheck(pr, cloud),
         pending: pr.pending,
         status: { rank: displayStatus.rank, label: show(displayStatus.label), color: displayStatus.color, fix: displayStatus.fix, stopped: displayStatus.stopped },
         detail,
       })
     }
   } catch {
-    sources.PR = "저장소와 조회 권한을 확인하세요."
+    gaps.push(failure)
+    sources.PR = "PR을 읽지 못했습니다."
   }
   const blocked = blockedWork(open, cloud, (pr) => prGroup(pr, states.get(pr.number)), now)
   const stuck = open.filter((pr) => prGroup(pr, states.get(pr.number)) === "fail" && longStuckText("PR", [prMovedAt(pr, cloud)], now))
@@ -356,6 +355,7 @@ export async function panelView(target: PanelTarget, now = Date.now(), provided?
   }
   const schedules = target.workspaceId ? (read("예약", () => scheduledWork(target, now)) ?? undefined) : undefined
   return {
+    gaps,
     schedules,
     loose,
     pulls: listed,

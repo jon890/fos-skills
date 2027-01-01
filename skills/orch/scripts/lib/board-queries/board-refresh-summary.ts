@@ -1,4 +1,7 @@
 // 마지막 보드 새로 고침의 요약 파일을 보드 창에 알려 준다. 형식은 lib/board/refresh-summary.schema.ts 가 정의한다.
+import { existsSync } from "node:fs"
+import { boardPath } from "../board/board-file.ts"
+import { refreshStore } from "../board/refresh-state.ts"
 import { resolve } from "node:path"
 import { mainCheckout } from "../git.ts"
 import { handOverStatePath } from "../state-layout.ts"
@@ -16,6 +19,11 @@ export function main(argv: string[]): number {
     return 2
   }
   process.stdout.write(boardSummaryPath(resolve(repo)) + "\n")
+  if (argv[1] === "--with-round") {
+    const root = mainCheckout(resolve(repo))
+    const file = boardPath(root)
+    if (existsSync(file)) process.stdout.write(resolve(refreshStore(file, root).dir, "round.json") + "\n")
+  }
   return 0
 }
 

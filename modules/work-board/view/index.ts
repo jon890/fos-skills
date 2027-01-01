@@ -252,3 +252,7 @@ export function blockedPulls(prs: Pull[], repo: string | null, now: number) {
       return { text, url }
     })
 }
+
+export { syncSummary } from "./sync-summary.ts"
+export { lookupSummary, failedCheck, pullCounts as lookupCounts, visiblePullCounts, type LookupGap } from "./lookup-summary.ts"
+export { pullFailure, lookupWindow, type LookupRow, type Section } from "./lookup-summary.ts"

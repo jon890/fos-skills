@@ -1,3 +1,5 @@
+import { syncSummary } from "../../../modules/work-board/view/index.ts"
+
 // 「업무 상태 동기화」(u)의 결과 줄과 알림의 글. 문구는 docs/features/board/board-refresh/spec.md 의 REQ10 표가 정한다.
 // 요약의 형식은 skills/orch/scripts/lib/board/refresh-summary.schema.ts 다. 요약에 없는 실패는 창이 failure 로 준다:
 //   { reason, at(ms), changed(그 회차가 바꾼 것이 든 요약이나 null), success(그 앞의 마지막 성공. ISO) }
@@ -62,4 +64,20 @@ export function refreshToast(summary) {
 export function comparedHere(summary, rounds) {
   if (!summary?.answers?.some((round) => rounds.has(round))) return false
   return summary.comparing === 0 || summary.closed > 0 || summary.checked > 0 || Boolean(summary.error)
+}
+
+export function roundResult(view, failure, now) {
+  const round = view?.round
+  const summary = view?.summary
+  if (!round || (failure && (round.id === failure.previous || round.start < failure.started || round.id === failure.changed?.round))) {
+    if (failure && !(summary && Date.parse(summary.at) > failure.at)) {
+      const details = failure.changed ? changedText(failure.changed) : []
+      const success = failure.success ?? summary?.success
+      if (success) details.push("마지막 성공 " + timeText(success, now))
+      return { running: false, failed: true, lines: ["동기화하지 못함: " + short(failure.reason)], details, local: true }
+    }
+    if (!summary) return
+    return syncSummary({ id: summary.round, phase: "finished", summary, missed: [] }, undefined, now)
+  }
+  return syncSummary(round, undefined, now)
 }

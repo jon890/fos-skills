@@ -13,9 +13,16 @@ export type Line = {
   retry?: string
   item?: string
 }
-export type Results = { requests?: string[]; replies?: ReplyReceipt[]; sync?: { line: Line; running: boolean; failed: boolean }; history: Line[]; sources: Record<string, string | null> }
-export type OpenPull = Line & { number: number; author: string; pending: number; status: import("./view/sections.ts").Status }
+export type Results = {
+  requests?: string[]
+  replies?: ReplyReceipt[]
+  sync?: { startedAt?: number; line: Line; running: boolean; failed: boolean }
+  history: Line[]
+  sources: Record<string, string | null>
+}
+export type OpenPull = Line & { number: number; failedCheck?: boolean; author: string; pending: number; status: import("./view/sections.ts").Status }
 export type BoardView = Results & {
+  gaps?: import("./view/index.ts").LookupGap[]
   loose?: { name: string; working: boolean; answering: boolean }[]
   cloud?: { counts: string[]; rows: Line[] }
   pulls?: OpenPull[]
