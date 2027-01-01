@@ -34,6 +34,7 @@ export const STATE_FOLDERS = {
     "verify-worktrees",
     "temp-worktrees",
     "temp-lifecycle",
+    "temp-lifecycle-started",
     "dispatch-links.jsonl",
     "cloud-sessions.json",
   ],

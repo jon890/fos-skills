@@ -150,6 +150,16 @@ test("등록 실패나 손상, 중복, 미지원 버전, 종료 기록에서는 
   assert.deepEqual(readdirSync(fresh.parent), ["sibling"])
 })
 
+test("등록부 폴더가 사라져도 첫 발급으로 오인해 같은 요청에 새 경로를 주지 않는다", () => {
+  const w = fixture()
+  const use = w.issue()
+  const before = readdirSync(w.parent)
+  stateFile(w.repo, "temp-lifecycle").write((dir) => renameSync(dir, join(w.root, "saved")))
+  w.fail()
+  assert.deepEqual(readdirSync(w.parent), before)
+  assert.deepEqual(readdirSync(use), [])
+})
+
 test("재요청 때 폴더 교체, 권한 변경, 표식 변조, 상위 링크를 거부한다", () => {
   for (const change of ["use", "mode", "marker", "link"]) {
     const w = fixture()

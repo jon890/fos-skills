@@ -56,11 +56,14 @@ function confirm(state: StateSection, manager: TempManager, request: TempRequest
   return owner
 }
 
-function load(dir: string): Registry {
-  if (!lstatSync(dir, { throwIfNoEntry: false })) {
+function load(dir: string, started: string, initialize = false): Registry {
+  if (initialize && !lstatSync(dir, { throwIfNoEntry: false }) && !lstatSync(started, { throwIfNoEntry: false })) {
+    writeFileSync(started, "", { flag: "wx", mode: 0o600, flush: true })
     mkdirSync(dir, { mode: 0o700 })
     return { version: 1, issues: [] }
   }
+  privateEntry(started, "marker")
+  if (lstatSync(started).size !== 0) throw new Error("발급 시작 표식이 손상됐다")
   privateEntry(dir)
   const file = join(dir, "registry.json")
   privateEntry(file, "marker")
@@ -76,15 +79,16 @@ function save(dir: string, registry: Registry): void {
 export function issueTemp(manager: TempManager, request: TempRequest): string {
   return writeState(manager.repo, (state) => {
     const dir = state.at("temp-lifecycle")
+    const started = state.at("temp-lifecycle-started")
     return withOwnerLock(dir + ".lock", () => {
       const parent = parentIdentity(manager.parent)
       const owner = confirm(state, manager, request)
-      const registry = load(dir)
+      const registry = load(dir, started, true)
       const key = requestKey(owner)
       const old = registry.issues.find((i) => requestKey(i.owner) === key)
       const recheck = () => {
         if (!jsonEqual(owner, confirm(state, manager, request))) throw new Error("발급 중 실행이 바뀌었다")
-        if (!jsonEqual(registry, load(dir))) throw new Error("발급 중 등록부가 바뀌었다")
+        if (!jsonEqual(registry, load(dir, started))) throw new Error("발급 중 등록부가 바뀌었다")
       }
       if (old) {
         if (old.parent !== manager.parent || !jsonEqual(owner, old.owner)) throw new Error("등록된 소유 정보가 다르다")
