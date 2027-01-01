@@ -16,10 +16,10 @@
 
 import { readdirSync, rmSync } from "node:fs"
 import { readArgs, type Entry } from "./cli.ts"
-import { isMain, readInput, rjust, rstrip, write } from "./io.ts"
+import { isMain, readInput, rstrip, write } from "./io.ts"
 import { pyStrCompare } from "./kit/py.ts"
 import { abspath, basename, dirname, expanduser, loadJson, osErrorMessage, osJoin } from "./pylike.ts"
-import { entryId, humanKb, type Unread } from "./survey_system.ts"
+import { entryId, trashPath, trashSize, trashTotal, type Unread } from "./survey_system.ts"
 
 const USAGE = `usage: delete_trash.ts [-h] [--apply] trash_json
 `
@@ -44,9 +44,9 @@ const ENTRY: Entry = {
 }
 
 type Json = Record<string, any>
-type Result = { name: string; status: string; detail: string; size_bytes: number; unread?: true }
+type Result = { name: string; status: string; detail: string; size_bytes: number | null; unread?: true }
 
-const result = (item: Json, status: string, detail = ""): Result => ({ name: item.name, status, detail, size_bytes: item.size_bytes || 0 })
+const result = (item: Json, status: string, detail = ""): Result => ({ name: item.name, status, detail, size_bytes: item.size_bytes ?? null })
 
 // 목록의 기준 폴더가 이 맥의 ~/.Trash 가 아니면 이유 문장, 맞으면 null
 export function checkBase(base: string): string | null {
@@ -128,24 +128,20 @@ export function main(argv: string[]): number {
   write(1, apply ? "## 실행\n" : "## dry-run (변경 없음, 실제 삭제는 --apply)\n")
   write(1, `기준: 조사 때 본 ${items.length}개 항목만 지운다. 목록에 없는 항목은 건드리지 않는다\n`)
   const results = items.map((i) => processItem(i, base, apply))
-  for (const r of results) write(1, `${rstrip(`[${r.status}] ${rjust(humanKb(r.size_bytes / 1024), 6)}  ${osJoin(base, r.name)}  ${r.detail}`)}\n`)
-  const counts = new Map<string, [number, number]>()
-  for (const r of results) {
-    const slot = counts.get(r.status) ?? [0, 0]
-    slot[0] += 1
-    slot[1] += r.size_bytes
-    counts.set(r.status, slot)
+  for (const r of results) write(1, `${rstrip(`[${r.status}] ${trashSize(r.size_bytes)}  ${trashPath(osJoin(base, r.name))}  ${r.detail}`)}\n`)
+  const counts = new Map<string, Result[]>()
+  for (const row of results) {
+    const group = counts.get(row.status) ?? []
+    group.push(row)
+    counts.set(row.status, group)
   }
   write(1, "\n## 합계\n")
-  for (const key of [...counts.keys()].sort(pyStrCompare)) {
-    const [count, size] = counts.get(key)!
-    write(1, `${rjust(String(count), 4)}개 ${rjust(humanKb(size / 1024), 6)}  ${key}\n`)
-  }
-  // 조사 뒤 새로 들어온 항목은 목록에 없으므로 지우지 않았다. 개수만 알린다
+  if (!results.length) write(1, "0개\n")
+  for (const key of [...counts.keys()].sort(pyStrCompare)) write(1, trashTotal(counts.get(key)!, key) + "\n")
   try {
     const listed = new Set(items.map((i) => i.name))
     const extra = readdirSync(base).filter((n) => !listed.has(n)).length
-    write(1, `목록에 없어 건드리지 않은 항목 ${extra}개 (조사 뒤 휴지통에 들어온 항목)\n`)
+    write(1, `목록에 없어 건드리지 않은 항목 ${extra}개\n`)
   } catch {
     write(1, "휴지통을 다시 읽지 못해 목록에 없는 항목 수는 알 수 없다\n")
   }

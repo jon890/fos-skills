@@ -66,6 +66,7 @@ describe("지우기 직전 재확인", () => {
     const { trash, file, item, run } = setup()
     const path = file("a.txt")
     const it = item("a.txt")
+    assert.match(run([it]).stdout, /삭제 예정/)
     const later = Date.now() / 1000 + 100
     utimesSync(path, later, later)
     const done = run([it], ["--apply"])
@@ -121,7 +122,7 @@ describe("지우기 직전 재확인", () => {
     const done = withUndeletable(stuck, () => run(items, ["--apply"]))
     assert.equal(done.code, 1, done.stderr)
     assert.ok(done.stdout.includes(`[실패]     1K  ${join(trash, "a.txt")}  `), done.stdout)
-    assert.ok(done.stdout.includes("\n## 합계\n   1개     2K  삭제\n   1개     1K  실패\n   2개     4K  유지\n"), done.stdout)
+    assert.ok(done.stdout.includes("\n## 합계\n   1개     2K  삭제 (미확인 0개)\n   1개     1K  실패 (미확인 0개)\n   2개     4K  유지 (미확인 1개)\n"), done.stdout)
     assert.ok(existsSync(stuck) && !existsSync(other))
   })
 
@@ -234,7 +235,7 @@ describe("입력 검사", () => {
       ["--apply"],
     )
     assert.equal(done.code, 0, done.stderr)
-    assert.ok(done.stdout.includes("\n## 합계\n   2개     0K  삭제\n"), done.stdout)
+    assert.ok(done.stdout.includes("\n## 합계\n   2개    미확인  삭제 (미확인 2개)\n"), done.stdout)
     assert.ok(!paths.some((p) => existsSync(p)))
   })
 
@@ -245,4 +246,16 @@ describe("입력 검사", () => {
     assert.equal(help.code, 0)
     assert.ok(help.stdout.startsWith("usage: "))
   })
+})
+
+test("미리보기와 실행에서 실제 0과 미확인을 나눠 합산한다", () => {
+  const { file, item, run } = setup()
+  for (const n of ["empty", "known", "unknown"]) file(n)
+  const items = [item("empty", 0), item("known", 8192), { ...item("unknown"), size_bytes: null }]
+  assert.match(run([items[0]]).stdout, /1개 +0K +삭제 예정 \(미확인 0개\)/)
+  for (const args of [[], ["--apply"]]) {
+    const { stdout } = run(items, args)
+    assert.match(stdout, /미확인 +.*unknown/)
+    assert.match(stdout, /3개 +8K +삭제( 예정)? \(미확인 1개\)/)
+  }
 })
