@@ -7,6 +7,7 @@ import { approvalLines, comparisonText, reportRows, summary } from "../../../mod
 declare const BOARD_VERSION: string
 let workspace: string | null = null
 let panes = new Map<string, Set<string>>()
+let reportNotice = ""
 let report: { line: Line; repo: Choice; fingerprint?: string } | undefined
 const errors = {
   missing: "선택한 저장소를 찾을 수 없습니다. 다시 선택하세요.",
@@ -444,6 +445,7 @@ export function setup(ctx: PanelContext) {
   workspace = null
   panes = new Map()
   report = undefined
+  reportNotice = ""
   set(state, { choices: [], loading: "저장소 목록 불러오는 중" })
   approvals = approvalControls(board, ctx.signal)
   ctx.subscriptions.push(plugin.on("board.proof", approvals.receive))
@@ -467,6 +469,7 @@ export function setup(ctx: PanelContext) {
     const previous = read(state)
     if (key && key !== previous.selected?.key) {
       report = undefined
+      reportNotice = ""
       approvals.reset()
       resetReadings()
       board.select(key)
@@ -478,11 +481,10 @@ export function setup(ctx: PanelContext) {
       if (
         report &&
         (!view ||
-          view.saved ||
           selected?.key !== report.repo.key ||
           selected?.version !== report.repo.version ||
-          view.fingerprint !== report.fingerprint ||
-          !reportLines(view).some((r) => sameLine(r, report!.line)))
+          selected?.approvalScope !== report.repo.approvalScope ||
+          (!view.saved && !matchReport(view, report.line, report.fingerprint)))
       )
         report = undefined
       set(state, { choices, selected, error: emptyList && error === "missing" ? undefined : error, view, loading })
@@ -623,6 +625,7 @@ export function setup(ctx: PanelContext) {
       board.workspaceChanged()
       approvals.reset()
       report = undefined
+      reportNotice = ""
       set(state, { choices: [], loading: "저장소 목록 불러오는 중" })
       void refresh()
     }),
@@ -655,22 +658,33 @@ function sameLine(a: Line, b: Line) {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
+function matchReport(view: Rendered, row: Line, fingerprint?: string) {
+  // 독립된 원본 번호와 버전이 없는 알림은 작업 목록까지 같아야 한다.
+  const source = row.approval ?? row.card
+  if (view.fingerprint !== fingerprint && (!source?.id || !Number.isInteger(source.version))) return
+  return reportLines(view).find((line) => sameLine(line, row))
+}
+
 async function showReport(row: Line) {
+  function warn(reason: string) {
+    reportNotice = reason
+    set(state, { ...read(state) })
+  }
+  const changed = "보고서가 바뀌었거나 닫혔습니다. 최신 카드에서 다시 열어 주세요."
+  const busy = "갱신 중입니다. 갱신이 끝나면 최신 카드에서 보고서를 다시 열어 주세요."
   const before = read(state)
-  if (!before.selected || !before.view || before.loading || !reportLines(before.view).includes(row)) return
+  if (before.loading) return warn(busy)
+  if (!before.selected || !before.view || !reportLines(before.view).includes(row)) return warn(changed)
+  reportNotice = "보고서 원문을 확인하고 있습니다."
   await refresh()
   const after = read(state)
-  if (
-    after.loading ||
-    after.view?.saved ||
-    !after.view ||
-    after.selected?.key !== before.selected.key ||
-    after.selected?.version !== before.selected.version ||
-    after.view.fingerprint !== before.view.fingerprint
-  )
-    return
-  const match = reportLines(after.view).find((line) => sameLine(line, row))
-  if (!match) return
+  if (after.loading) return warn(busy)
+  if (after.error || after.view?.saved || !after.view) return warn("보고서 원문을 확인하지 못했습니다. 새로고침 후 다시 열어 주세요.")
+  if (after.selected?.key !== before.selected.key || after.selected?.version !== before.selected.version || after.selected?.approvalScope !== before.selected.approvalScope)
+    return warn("저장소나 권한이 바뀌었습니다. 저장소를 다시 선택해 주세요.")
+  const match = matchReport(after.view, row, before.view.fingerprint)
+  if (!match) return warn(changed)
+  reportNotice = ""
   report = { line: match, repo: after.selected, fingerprint: after.view.fingerprint }
   set(state, { ...after })
 }
@@ -686,11 +700,7 @@ function line(row: Line, index: number) {
         <Badge tone={row.tone}>{row.label}</Badge>
         {row.url ? <Link href={row.url}>{row.title}</Link> : more ? <Link onPress={() => showReport(row)}>{summary(row.title) || "상세 보고서"}</Link> : <Text weight="semibold">{row.title}</Text>}
         {detail ? <Text>{detail}</Text> : null}
-        {more ? (
-          <Button variant="ghost" onPress={() => showReport(row)}>
-            상세 보고서 보기
-          </Button>
-        ) : null}
+        {more ? <Link onPress={() => showReport(row)}>상세 보고서 보기</Link> : null}
         {row.approval && view && selected ? approvals.form(selected, row.approval, view.results) : null}
         {row.card && view && selected ? controls.form(selected, view.results, row.card) : null}
         {row.retry && view && selected ? controls.sync(selected, view.results, row.retry) : null}
@@ -862,7 +872,7 @@ function content(view: Rendered, selected: Choice) {
 export default function Panel() {
   const { choices, selected, error, view, loading } = read(state)
   const title = <Heading>{"작업보드 v" + BOARD_VERSION}</Heading>
-  if (report && selected && view) {
+  if (report && selected && view && !view.saved) {
     const current = report.line
     return (
       <Stack gap="sm">
@@ -907,6 +917,7 @@ export default function Panel() {
       ) : !selected ? (
         <Text>조회할 저장소를 선택하세요.</Text>
       ) : null}
+      {reportNotice ? <Text tone="warning">{reportNotice}</Text> : null}
       {view && selected ? content(view, selected) : null}
     </Stack>
   )

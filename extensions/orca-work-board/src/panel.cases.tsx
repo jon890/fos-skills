@@ -894,3 +894,83 @@ test("좁은 창의 지난 동기화 한 줄에서 성공 내역을 펼치고 �
     await view.unmount()
   }
 })
+
+test("다른 작업이 바뀌어도 같은 저장소의 같은 승인 보고서만 열고 바뀐 시안은 안내한다", async () => {
+  let fingerprint = "작업 1"
+  let body = "## 시안\n승인 전 내용"
+  let version = 1
+  const host = mockHost({
+    requests: {
+      "board.read": (q: Query) => {
+        const data =
+          q.part === "list"
+            ? [{ key: "main", version: "v", label: "주문", main: true, readable: true, preferred: true, approvalScope: "home" }]
+            : q.part === "results"
+              ? { history: [], sources: {} }
+              : {
+                  fingerprint,
+                  history: [],
+                  sources: {},
+                  attention: [{ label: "승인 필요", title: "공지", tone: "warning", approval: { id: "post", version, post: true, preview: { canApprove: true, kind: "new", after: body } } }],
+                }
+        return { ok: true as const, next: null, version: "v", text: JSON.stringify(data) }
+      },
+    },
+  })
+  const view = await mount(panel, { host })
+  try {
+    fingerprint = "작업 2"
+    await view.press({ text: "상세 보고서 보기" })
+    assert.ok(view.find({ text: "보드로 돌아가기" }) && view.find({ text: "승인 전 내용" }))
+    assert.ok(!view.find({ text: "승인" }))
+    fingerprint = "작업 3"
+    await view.post("board.changed", null)
+    await view.press({ text: "보드로 돌아가기" })
+    version++
+    await view.press({ text: "공지" })
+    assert.ok(view.find({ text: "보고서가 바뀌었거나 닫혔습니다. 최신 카드에서 다시 열어 주세요." }))
+    assert.ok(!view.find({ text: "보드로 돌아가기" }))
+    body = "## 시안\n교체된 내용"
+    await view.press({ text: "상세 보고서 보기" })
+    assert.ok(!view.find({ text: "보드로 돌아가기" }) && !view.find({ text: "교체된 내용" }))
+    await view.press({ text: "상세 보고서 보기" })
+    assert.ok(view.find({ text: "교체된 내용" }))
+    assert.deepEqual(view.refusals, [])
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test("버전을 확인할 수 없는 알림은 목록이 달라지면 보류하고 조회가 끊기면 다시 여는 방법을 안내한다", async () => {
+  let fingerprint = "첫 목록"
+  let offline = false
+  const host = mockHost({
+    requests: {
+      "board.read": (q: Query) => {
+        if (offline && q.part === "board") return { ok: false as const, kind: "unavailable" as const }
+        const data =
+          q.part === "list"
+            ? [{ key: "main", version: "v", label: "주문", main: true, readable: true, preferred: true, approvalScope: "home" }]
+            : q.part === "results"
+              ? { history: [], sources: {} }
+              : { fingerprint, history: [], sources: {}, attention: [{ label: "알림", title: "게시 안내", detail: "첫 줄\n전문", tone: "warning" }] }
+        return { ok: true as const, next: null, version: "v", text: JSON.stringify(data) }
+      },
+    },
+  })
+  const view = await mount(panel, { host })
+  try {
+    fingerprint = "다음 목록"
+    await view.press({ text: "상세 보고서 보기" })
+    assert.ok(view.find({ text: "보고서가 바뀌었거나 닫혔습니다. 최신 카드에서 다시 열어 주세요." }))
+    assert.ok(!view.find({ text: "보드로 돌아가기" }))
+    offline = true
+    await view.press({ text: "상세 보고서 보기" })
+    assert.ok(view.find({ text: "보고서 원문을 확인하지 못했습니다. 새로고침 후 다시 열어 주세요." }))
+    assert.ok(!view.find({ text: "전문" }))
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})
