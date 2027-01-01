@@ -11,7 +11,11 @@ import type { RuntimeSource } from "./runtime-source.ts"
 
 const unavailable = { ok: false, kind: "unavailable" } as const
 type Target = { root: string; runs: string[]; owner: string }
-type Read = (target: Target, part: "saved" | "board" | "results", signal: AbortSignal) => Promise<{ ok: true; data: BoardView | Results } | typeof unavailable | { ok: false; kind: "denied" }>
+type Read = (
+  target: Target,
+  part: "saved" | "board" | "results",
+  signal: AbortSignal,
+) => Promise<{ ok: true; data: BoardView | Results } | typeof unavailable | { ok: false; kind: "denied" | "changed" }>
 
 function valid(value: unknown): value is Query {
   if (!value || typeof value !== "object" || Buffer.byteLength(JSON.stringify(value)) > 65536) return false
@@ -54,7 +58,7 @@ export function installedPanel(notify: (panel: string) => void, post: (panel: st
   const repos = runtimeRepos(async (signal, hint) => (await runOffThread(thread, 15000, { env: environment(process.cwd()), signal, workerData: { registration: true, hint } })) as RuntimeSource)
   const read = panelReader(repos, async (target, part, signal) => {
     const reply = (await runOffThread(thread, 24000, { env: environment(target.root), signal, workerData: { panel: true, target, part } })) as Awaited<ReturnType<Read>>
-    return reply.ok || reply.kind === "denied" ? reply : unavailable
+    return reply.ok || reply.kind === "denied" || reply.kind === "changed" ? reply : unavailable
   })
   // 패널 조회의 취소 신호는 이미 접수한 작업에 전달하지 않는다.
   const act = panelActions(

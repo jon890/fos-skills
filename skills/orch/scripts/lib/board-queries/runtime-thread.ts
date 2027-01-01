@@ -270,6 +270,16 @@ export async function panelView(target: Target & { owner?: string }, now = Date.
   return { attention, history, sources, cards: projected, fingerprint: fingerprint(source), causes: sharedWaits(source.items, target.root).map(show) }
 }
 
+class BoardChanged extends Error {}
+
+export async function panelResponse(target: Target, part: "results" | "board" | "saved") {
+  try {
+    return { ok: true, data: await collectPanel(target, part) } as const
+  } catch (error) {
+    return { ok: false, kind: error instanceof BoardChanged ? "changed" : error instanceof Denied ? "denied" : "unavailable" } as const
+  }
+}
+
 export async function collectPanel(target: Target, part: "results" | "board" | "saved") {
   const { root } = target
   return withRunCwd(root, () =>
@@ -281,7 +291,7 @@ export async function collectPanel(target: Target, part: "results" | "board" | "
           if (part === "saved") return savedView(target)
           if (part === "results") return results(target)
           const full = await panelView(target)
-          if (full.fingerprint !== fingerprint(board(root))) throw new Error("조회 중 작업 변경")
+          if (full.fingerprint !== fingerprint(board(root))) throw new BoardChanged("조회 중 작업 변경")
           return full
         },
       ),
@@ -379,9 +389,5 @@ if (parentPort && workerData?.action) {
 
 if (parentPort && (!workerData || workerData.registration)) parentPort.postMessage(runtimeSource(undefined, workerData?.hint))
 if (parentPort && workerData?.panel) {
-  try {
-    parentPort.postMessage({ ok: true, data: await withRun(panelRunner(runProcess), () => collectPanel(workerData.target, workerData.part)) })
-  } catch (error) {
-    parentPort.postMessage({ ok: false, kind: error instanceof Denied ? "denied" : "unavailable" })
-  }
+  parentPort.postMessage(await withRun(panelRunner(runProcess), () => panelResponse(workerData.target, workerData.part)))
 }

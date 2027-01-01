@@ -682,6 +682,33 @@ test("같은 합성 보드에서 진행만 먼저 보고 이력에서 긴 완료
   }
 })
 
+test("외부 조회 중 변경 응답이 오면 저장 화면부터 다시 읽어 새 작업으로 바꾼다", async () => {
+  let saved = 0
+  const host = mockHost({
+    requests: {
+      "board.read": (q: Query) => {
+        if (q.part === "saved") saved++
+        if (q.part === "board" && saved === 1) return { ok: false as const, kind: "changed" as const }
+        const data =
+          q.part === "list"
+            ? [{ key: "one", version: "v", label: "주문", main: true, readable: true, preferred: true, approvalScope: null }]
+            : q.part === "results"
+              ? { history: [], sources: {} }
+              : { cards: [cardData({ ...items[0], title: saved === 1 ? "기존 작업" : "변경한 작업" })], history: [], attention: [], sources: {} }
+        return { ok: true as const, next: null, version: "a", text: JSON.stringify(data) }
+      },
+    },
+  })
+  const view = await mount(panel, { host })
+  try {
+    assert.equal(saved, 2)
+    assert.ok(view.find({ text: "▶ 변경한 작업" }))
+    assert.ok(!view.find({ text: "▶ 기존 작업" }))
+  } finally {
+    await view.unmount()
+  }
+})
+
 test("저장 본문과 외부 자료의 지문이 다르면 한 번만 다시 조회하고 승인과 전송을 보류한다", async () => {
   let savedReads = 0
   const host = mockHost({

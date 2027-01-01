@@ -8,7 +8,7 @@ import { withRun } from "../proc.ts"
 import { runtimeRepos } from "./runtime-repos.ts"
 import { panelReader } from "./runtime-panel.ts"
 import { sortBoardItems } from "../../../../../modules/work-board/priority.ts"
-import { panelView, savedView } from "./runtime-thread.ts"
+import { panelResponse, panelView, savedView } from "./runtime-thread.ts"
 
 async function fixture() {
   const identity = ["1", "2"]
@@ -299,4 +299,30 @@ test("워커 소속 확인 중 오류가 나면 작업과 질문에 모두 부�
   assert.ok(view.sources.질문)
   assert.equal(view.cards![0].title, "신청")
   assert.deepEqual(view.attention, [])
+})
+
+test("외부 조회 중 저장된 작업이 바뀌면 이전 결과를 버리고 패널에 다시 읽으라고 알린다", async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "panel-changed-")))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, ".git"))
+  mkdirSync(join(root, ".orch/state"), { recursive: true })
+  const file = join(root, ".orch/board.json")
+  const save = (title: string) => writeFileSync(file, JSON.stringify({ items: [{ id: "work", title, status: "doing" }] }))
+  save("기존 작업")
+  const { repos, query } = await fixture()
+  let changed = false
+  const run = repoGit((args) => {
+    if (args.includes("worker-list")) {
+      save("변경한 작업")
+      changed = true
+    }
+    return { code: 0, stderr: "", timedOut: false, stdout: JSON.stringify({ workers: [] }) }
+  })
+  const read = panelReader(repos, async (_, part) => withRun(run, () => panelResponse({ root, runs: ["run_a"] }, part)))
+  const signal = new AbortController().signal
+  const reply = await read(query, signal)
+  assert.ok(changed)
+  assert.deepEqual(reply, { ok: false, kind: "changed" })
+  const next = await read({ ...query, part: "saved" }, signal)
+  assert.ok(next.ok && JSON.parse(next.text).cards[0].title === "변경한 작업")
 })
