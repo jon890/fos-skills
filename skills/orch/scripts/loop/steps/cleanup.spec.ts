@@ -48,7 +48,7 @@ function setup(t: TestContext) {
     prs: { ok: false, error: "읽지 않음" } as StepState["prs"],
     github: {} as Record<string, unknown>,
     // 정리에 넘긴 인자와 worker 목록, 공유 폴더
-    swept: [] as { args: string[]; known: unknown; cache: string }[],
+    swept: [] as { group?: boolean; args: string[]; known: unknown; cache: string }[],
     sent: [] as { run: string; kind: string; body: string }[],
     tick: async (edit: Partial<StepContext> = {}, waiting: StepState["waiting"] = new Map()) => {
       c.swept = []
@@ -58,7 +58,7 @@ function setup(t: TestContext) {
           async (argv, opts) => {
             const cache = opts!.env!.ORCH_SWEEP_CACHE!
             const args = argv.slice(argv.indexOf("--repo"))
-            c.swept.push({ args, known: JSON.parse(readFileSync(join(cache, "known-workers.json"), "utf8")), cache })
+            c.swept.push({ group: opts?.group, args, known: JSON.parse(readFileSync(join(cache, "known-workers.json"), "utf8")), cache })
             const { failures, stage, slept = 0, throws, ...done } = c.sweeps[args.includes("--run") ? args[args.indexOf("--run") + 1] : ""]?.shift() ?? {}
             if (throws) throw new Error(throws)
             if (failures) writeFileSync(join(cache, "failures.json"), JSON.stringify(failures))
@@ -290,6 +290,12 @@ test("절전과 겹쳐도 깨어 있던 시간이 제한에 닿으면 정리 단
   c.awake = () => readings.shift() ?? null
   c.sweeps.run_a = [{ code: 124, timedOut: true, slept: 1_800_000, stage: "docker" }]
   assert.equal((await c.tick())["cleanup@run_a"], "종료 코드 124 (시간 초과, 단계 docker)")
+})
+
+test("정리 시간이 끝나면 실행 중인 내부 명령에도 종료 신호를 보내도록 그룹으로 띄운다", async (t) => {
+  const c = setup(t)
+  await c.tick()
+  assert.equal(c.swept[0].group, true)
 })
 
 test("잠자는 동안 끊긴 정리는 다음 회차에 넘기고, 다음 회차가 성공하면 지우고 또 실패하면 알린다", async (t) => {

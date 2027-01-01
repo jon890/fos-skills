@@ -195,7 +195,7 @@ export async function sweepRuns(ctx: StepContext, state: StepState, awake = awak
         const awakeStart = awake()
         const wallStart = Date.now()
         const monoStart = process.hrtime.bigint()
-        const done = await runAsync(scriptCommand(sweep, args), { cwd: ctx.repo, timeoutMs: SWEEP_TIMEOUT_MS, env: { ORCH_SWEEP_CACHE: cacheDir } })
+        const done = await runAsync(scriptCommand(sweep, args), { cwd: ctx.repo, timeoutMs: SWEEP_TIMEOUT_MS, group: true, env: { ORCH_SWEEP_CACHE: cacheDir } })
         const monoMs = Number((process.hrtime.bigint() - monoStart) / 1_000_000n)
         // 알림을 보내는 동안 잠든 시간은 정리 명령의 실행 시간에 넣지 않는다.
         const wallMs = Date.now() - wallStart
