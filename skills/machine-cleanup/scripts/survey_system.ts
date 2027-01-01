@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // macOS 개발 머신의 디스크, 메모리, 스왑, 큰 디렉터리, 도구 캐시를 조사한다. 읽기 전용이다.
 //
-// 사용법: survey_system.ts [--trash-json-out FILE]
+// 사용법: survey_system.ts [--trash-only] [--trash-json-out FILE]
 // 걸리는 시간: du 때문에 1분에서 5분. 홈 디렉터리가 클수록 오래 걸린다.
-// 종료 코드: 0 조사 완료. 개별 항목이 없거나 실패해도 건너뛰고 0 으로 끝난다.
+// 종료 코드: 0 조사 완료. 1 휴지통 열거 또는 목록 저장 실패.
 //
 // --trash-json-out FILE 은 「로컬 스냅샷과 휴지통」 절이 본 `~/.Trash` 맨 위 항목 목록(이름, 크기, dev, ino, 수정 시각, 생성 시각)을 `delete_trash.ts` 입력 형식으로 쓴다.
 // 승인 뒤에 휴지통에 들어온 항목을 함께 지우지 않도록, 지우는 쪽은 이 목록에 있는 항목만 지운다.
@@ -16,6 +16,7 @@
 import { accessSync, constants, lstatSync, readdirSync, writeFileSync } from "node:fs"
 import { readArgs, type Entry } from "./cli.ts"
 import { isMain, rjust, runText, which, write } from "./io.ts"
+import { trashSizes } from "./lib/trash.ts"
 import { PY_SPACE, pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
 import {
   basename,
@@ -38,7 +39,7 @@ import {
   walk,
 } from "./pylike.ts"
 
-const USAGE = `usage: survey_system.ts [-h] [--trash-json-out FILE]
+const USAGE = `usage: survey_system.ts [-h] [--trash-only] [--trash-json-out FILE]
 `
 
 // argparse 가 만든 도움말(80칸)과 같다. 옵션 이름 대신 파일 이름이 .ts 다
@@ -47,11 +48,23 @@ macOS 개발 머신의 디스크, 메모리, 스왑, 큰 디렉터리, 도구 �
 
 options:
   -h, --help            show this help message and exit
+  --trash-only          휴지통만 조사한다
   --trash-json-out FILE
                         ~/.Trash 맨 위 항목 목록을 delete_trash.ts 입력으로 쓴다
 `
 
-const ENTRY: Entry = { prog: "survey_system.ts", usage: USAGE, help: HELP, spec: { options: [{ name: "trash-json-out", value: true }], positionals: [] } }
+const ENTRY: Entry = {
+  prog: "survey_system.ts",
+  usage: USAGE,
+  help: HELP,
+  spec: {
+    options: [
+      { name: "trash-only", value: false },
+      { name: "trash-json-out", value: true },
+    ],
+    positionals: [],
+  },
+}
 
 // 홈은 부를 때 읽는다. 테스트가 main 을 같은 프로세스에서 HOME 을 바꿔 가며 부른다
 const home = (): string => expanduser("~")
@@ -499,69 +512,85 @@ export function entryId(path: string): EntryId | Unread | null {
   }
 }
 
-// 휴지통 맨 위 항목마다 이름, 크기(바이트), 식별 값(dev, ino, 수정 시각, 생성 시각)을 모은다. 식별 값을 읽지 못한 항목은 목록에 넣지 않는다
-export function trashItems(trash: string, names: string[], sizesKb: Map<string, number>): TrashItem[] {
-  const items: TrashItem[] = []
-  for (const name of names) {
-    const path = osJoin(trash, name)
-    const id = entryId(path)
-    if (id === null || "unread" in id) continue
-    const kb = sizesKb.get(path)
-    items.push({ name, size_bytes: kb === undefined ? null : kb * 1024, ...id })
-  }
-  return items
+export function trashSize(bytes: number | null): string {
+  return rjust(bytes === null ? "미확인" : humanKb(bytes / 1024), 6)
 }
 
-// 휴지통 크기 아래에 맨 위 항목 수와 orch 사본 폴더마다 크기, 마지막 수정 시각을 보인다. jsonOut 이 있으면 맨 위 항목 목록을 그 파일에 쓴다
-function surveyTrash(jsonOut?: string): void {
-  const trash = osJoin(home(), ".Trash")
-  if (!isDir(trash)) {
-    write(1, "~/.Trash 없음\n")
-    return
+export function trashTotal(rows: { size_bytes: number | null }[], status: string): string {
+  let sum = 0
+  let unknown = 0
+  for (const row of rows) {
+    if (row.size_bytes === null) unknown++
+    else sum += row.size_bytes
   }
-  sizeOf(trash)
+  const size = rows.length && unknown === rows.length ? null : sum
+  return `${rjust(String(rows.length), 4)}개 ${trashSize(size)}  ${status} (미확인 ${unknown}개)`
+}
+
+export function trashPath(path: string): string {
+  return /[\x00-\x1f\x7f]/.test(path) ? JSON.stringify(path) : path
+}
+
+function surveyTrash(jsonOut?: string): number {
+  const trash = osJoin(home(), ".Trash")
   let names: string[]
   try {
+    if (!lstatSync(trash).isDirectory()) throw new Error("휴지통이 폴더가 아니다")
     names = readdirSync(trash).sort(pyStrCompare)
-  } catch {
-    write(1, "~/.Trash 항목을 읽지 못했다. 터미널에 전체 디스크 접근 권한이 없을 수 있다\n")
-    return
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      write(1, "~/.Trash 없음\n")
+      return jsonOut === undefined ? 0 : 1
+    }
+    write(2, `~/.Trash 항목을 읽지 못했다: ${osErrorMessage(error)}\n`)
+    return 1
   }
+  const before = names.map((name) => {
+    const path = osJoin(trash, name)
+    return { name, path, id: entryId(path) }
+  })
+  const sizes = trashSizes(before.filter((row) => row.id && !("unread" in row.id)).map((row) => row.path))
+  const items: TrashItem[] = []
+  const rows = before.map(({ name, path, id }) => {
+    const after = entryId(path)
+    let reason = ""
+    if (!id || "unread" in id || !after || "unread" in after) reason = "식별 실패"
+    else if (id.dev !== after.dev || id.ino !== after.ino || id.mtime_ms !== after.mtime_ms || id.birthtime_ns !== after.birthtime_ns) reason = "측정 중 변경"
+    else {
+      const item = { name, ...id, size_bytes: sizes.get(path) ?? null }
+      items.push(item)
+      return item
+    }
+    write(1, `${trashPath(path)}  ${reason}, 삭제 목록 제외. 재조사 필요\n`)
+    return { name, size_bytes: null }
+  })
   write(1, `맨 위 항목 ${names.length}개\n`)
-  if (jsonOut) {
-    const sizes = new Map<string, number>()
-    // -a 가 없으면 휴지통 바로 아래의 일반 파일은 행이 나오지 않아 크기가 빠진다
-    for (const [kb, p] of duKb(["-a", "-d1", trash])) if (p !== trash) sizes.set(p, kb)
-    const items = trashItems(trash, names, sizes)
+  for (const row of rows) write(1, `${trashSize(row.size_bytes)}  ${trashPath(osJoin(trash, row.name))}\n`)
+  write(1, trashTotal(rows, "확인한 합계") + "\n")
+  if (jsonOut !== undefined) {
     try {
-      writeFileSync(jsonOut, dumpJson({ base: trash, created: new PyFloat(pyTime()), items }))
+      writeFileSync(jsonOut, dumpJson({ base: trash, created: new PyFloat(pyTime()), items }), { flag: "wx", mode: 0o600 })
       write(1, `휴지통 목록 ${items.length}개를 ${jsonOut} 에 썼다\n`)
     } catch (error) {
-      write(1, `--trash-json-out 을 쓸 수 없다: ${osErrorMessage(error, jsonOut)}\n`)
+      write(2, `--trash-json-out 을 쓸 수 없다: ${osErrorMessage(error, jsonOut)}\n`)
+      return 1
     }
   }
-  const copies = names.filter(isOrchCopy)
-  if (copies.length === 0) return
-  write(1, "orch 사본 폴더. 지우면 정리한 지시서와 개선 후보 원본을 되살릴 수 없다\n")
-  for (const name of copies) {
-    const path = osJoin(trash, name)
-    const rows = duKb(["-s", path])
-    const size = rows.length ? humanKb(rows[0][0]) : "?"
-    const newest = newestMtime(path)
-    const when = newest === null ? "?" : formatLocal(newest)
-    write(1, `${rjust(size, 6)}  마지막 수정 ${when}  ${path}\n`)
+  const copies = rows.filter((row) => isOrchCopy(row.name))
+  if (copies.length) write(1, "orch 사본 폴더. 지우면 정리한 지시서와 개선 후보 원본을 되살릴 수 없다\n")
+  for (const row of copies) {
+    const path = osJoin(trash, row.name)
+    const newest = isSymlink(path) ? null : newestMtime(path)
+    write(1, `${trashSize(row.size_bytes)}  마지막 수정 ${newest === null ? "?" : formatLocal(newest)}  ${trashPath(path)}\n`)
   }
-}
-
-function surveySnapshots(trashJsonOut?: string): void {
-  section("로컬 스냅샷과 휴지통")
-  write(1, run(["tmutil", "listlocalsnapshots", "/"]) || "")
-  surveyTrash(trashJsonOut)
+  return 0
 }
 
 export function main(argv: string[]): number {
   const args = readArgs(argv, ENTRY)
   if (typeof args === "number") return args
+  const output = args.options["trash-json-out"] as string | undefined
+  if (args.options["trash-only"]) return surveyTrash(output)
   for (const step of [
     surveyDisk,
     surveyMemory,
@@ -576,8 +605,9 @@ export function main(argv: string[]): number {
     surveyMisePrune,
   ])
     step()
-  surveySnapshots(args.options["trash-json-out"] as string | undefined)
-  return 0
+  section("로컬 스냅샷과 휴지통")
+  write(1, run(["tmutil", "listlocalsnapshots", "/"]) || "")
+  return surveyTrash(output)
 }
 
 if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))
