@@ -8,7 +8,26 @@ import { isMain, write } from "./io.ts"
 import { pyStrCompare } from "./kit/py.ts"
 
 const LIMIT = 20
-type Row = { path: string; bytes: number }
+type Row = { path: string; bytes: number; inode?: bigint }
+
+// 장치가 같은 항목만 들어온다. 여러 이름으로 연결된 파일만 폴더별로 기억한다.
+type Links = Map<bigint, number>
+
+function rankFile(rows: Row[], path: string, bytes: number, stat: Info, links: Links) {
+  if (stat.nlink <= 1n) {
+    rank(rows, { path, bytes })
+    return bytes
+  }
+  const inode = stat.ino
+  const previous = rows.findIndex((row) => row.inode === inode)
+  if (previous < 0 || pyStrCompare(path, rows[previous].path) < 0) {
+    if (previous >= 0) rows.splice(previous, 1)
+    rank(rows, { path, bytes, inode })
+  }
+  if (links.has(inode)) return 0
+  links.set(inode, bytes)
+  return bytes
+}
 
 function rank(rows: Row[], row: Row) {
   const last = rows.at(-1)
@@ -38,16 +57,17 @@ export function surveyData(input: string, report: (line: string) => void, fs = d
   const volume = fs.stat(root, root)
   if (!volume.isDirectory()) throw new Error("Data 루트가 폴더가 아니다")
 
-  function visit(path: string, relative: string, stat: Info, parentInfo?: Info): number | null {
+  function visit(path: string, relative: string, stat: Info, parentLinks: Links, parentInfo?: Info): number | null {
     if (stat.dev !== volume.dev) {
       report(`다른 볼륨 제외  ${JSON.stringify(path)}`)
       return 0
     }
     const bytes = Number(stat.blocks) * 512
-    if (stat.isFile()) rank(files, { path, bytes })
+    if (stat.isFile()) return rankFile(files, path, bytes, stat, parentLinks)
     if (!stat.isDirectory()) return bytes
     // Node는 디렉터리 fd 기준 lstat을 제공하지 않는다. 동기 순회 동안 작업 폴더를
     // 고정하고, 실제 진입한 폴더를 검증한 뒤 그 안의 한 단계 이름만 읽는다.
+    const links: Links = new Map()
     const parent = process.cwd()
     const previousFiles = files.slice()
     const previousDirs = directories.slice()
@@ -57,13 +77,20 @@ export function surveyData(input: string, report: (line: string) => void, fs = d
       try {
         process.chdir(relative)
         checkDirectory(".", stat)
-        size = scan(path, stat, bytes)
+        size = scan(path, stat, bytes, links)
       } finally {
         process.chdir(parent)
         // 복귀한 위치가 바뀌면 자식 이름으로 다시 조회하지 않는다.
         if (parentInfo) checkDirectory(".", parentInfo)
       }
       checkDirectory(relative, stat)
+      // 각 하위 폴더의 순위는 독립적으로 계산하고 공통 부모에 넘길 때 중복을 뺀다.
+      if (size !== null && parentInfo && parentInfo !== volume) {
+        for (const [inode, allocated] of links) {
+          if (parentLinks.has(inode)) size -= allocated
+          else parentLinks.set(inode, allocated)
+        }
+      }
       return size
     } catch (error) {
       files.splice(0, files.length, ...previousFiles)
@@ -72,7 +99,7 @@ export function surveyData(input: string, report: (line: string) => void, fs = d
     }
   }
 
-  function scan(path: string, stat: Info, bytes: number): number | null {
+  function scan(path: string, stat: Info, bytes: number, links: Links): number | null {
     let sum = bytes
     let complete = true
     for (const name of fs.names(path, ".")) {
@@ -81,7 +108,7 @@ export function surveyData(input: string, report: (line: string) => void, fs = d
       try {
         const info = fs.stat(child, name)
         directory = info.isDirectory()
-        const size = visit(child, name, info, stat)
+        const size = visit(child, name, info, links, stat)
         if (size === null) complete = false
         else sum += size
       } catch (error) {
@@ -98,7 +125,7 @@ export function surveyData(input: string, report: (line: string) => void, fs = d
     return sum
   }
 
-  visit(root, root, volume)
+  visit(root, root, volume, new Map())
   report("할당량은 예상치다. APFS 복제본의 공유 공간이 중복될 수 있다. 폴더와 그 안의 항목을 합산하지 않는다.")
   function show(label: string, rows: Row[]) {
     report(`## ${label} 상위 ${LIMIT}개 중 ${rows.length}개 표시`)

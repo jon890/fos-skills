@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { syncBuiltinESMExports } from "node:module"
-import fs, { renameSync, lstatSync, readdirSync, readFileSync, symlinkSync } from "node:fs"
+import fs, { linkSync, renameSync, lstatSync, readdirSync, readFileSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { surveyData } from "../scripts/survey_data.ts"
@@ -150,4 +150,28 @@ test("상위 폴더가 링크로 교체되면 복귀한 위치를 확인하기 �
     syncBuiltinESMExports()
   }
   assert.equal(process.cwd(), initial)
+})
+
+test("하드 링크는 파일 순위와 각 폴더에서 한 번만 세고 서로 다른 하위 폴더는 독립적으로 잰다", () => {
+  const root = new Sandbox().home
+  const parent = join(root, "parent")
+  const left = join(parent, "a")
+  const right = join(parent, "b")
+  const first = write(join(left, "first"), "x".repeat(65536))
+  linkSync(first, join(left, "second"))
+  write(join(right, "empty"))
+  linkSync(first, join(right, "third"))
+  const { files, directories } = surveyData(root, () => {}, {
+    stat: (_, name) => stat(name),
+    names: (_, name) => readdirSync(name).reverse(),
+  })
+  const bytes = (p: string) => Number(stat(p).blocks) * 512
+  assert.deepEqual(
+    files.map((r) => r.path),
+    [first, join(right, "empty")],
+  )
+  const sizes = new Map(directories.map((r) => [r.path, r.bytes]))
+  assert.equal(sizes.get(left), bytes(left) + bytes(first))
+  assert.equal(sizes.get(right), bytes(right) + bytes(first) + bytes(join(right, "empty")))
+  assert.equal(sizes.get(parent), bytes(parent) + bytes(left) + bytes(right) + bytes(first) + bytes(join(right, "empty")))
 })
