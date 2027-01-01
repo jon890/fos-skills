@@ -436,7 +436,15 @@ describe("열린 메인 고르기", () => {
         }
         return refuse(argv)
       }
-    const listed = withRun(answer(0), () => registeredCheckoutRows())
+    const commands: string[][] = []
+    const listed = withRun(
+      (argv) => {
+        if (argv[0] === "git") commands.push(argv)
+        return answer(0)(argv)
+      },
+      () => registeredCheckoutRows(),
+    )
+    assert.equal(commands.length, rows.filter((row) => row.kind === "git").length)
     assert.deepEqual(listed, {
       ok: true,
       repos: [
