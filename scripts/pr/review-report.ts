@@ -106,7 +106,7 @@ export function parseResult(text: string, threads: Thread[]): Result {
       (finding) =>
         SEVERITIES.includes(finding.severity) && typeof finding.path === "string" && (finding.line === null || Number.isInteger(finding.line)) && filled(finding.title) && filled(finding.body),
     ) &&
-    value.previous.every(({ status, note }) => Object.hasOwn(STATUS, status) && typeof note === "string")
+    value.previous.every(({ status, note }) => typeof status === "string" && Object.hasOwn(STATUS, status) && typeof note === "string")
   if (!valid) throw new Error("모델 출력이 정한 모양과 다르다")
   const answered = new Set(value.previous.map(({ id }) => id))
   return { ...value, complete: value.complete && threads.every(({ id }) => answered.has(id)), unfinished: [], late: 0 }

@@ -185,3 +185,30 @@ test("건너뜀은 열린 P3를 허용하되 열린 차단 지적과 닫힌 뒤 
   x.threads[0].resolved = true
   assert.equal(verifyPublish(x).status, "failed")
 })
+
+test("소진된 부분도 열린 P3만 맡으면 경고하고 차단 지적은 거부한다", () => {
+  const x = sample()
+  x.threads = [{ id: 7, url: "", path: "a", line: null, resolved: false, body: "🟡 **P3** 권고", replies: [] }]
+  x.plan[1].threads = [7]
+  assert.equal(verifyPublish(x).status, "warning")
+  x.threads[0].body = "🟠 **P2** 오류"
+  assert.equal(verifyPublish(x).status, "failed")
+  x.threads[0].resolved = true
+  assert.equal(verifyPublish(x).status, "failed")
+})
+
+test("모델이 앞 지적의 상태를 배열로 보내면 재확인에 실패한다", () => {
+  const x = sample()
+  x.threads = [{ id: 7, url: "", path: "a", line: null, resolved: true, body: "🟠 **P2** 오류", replies: [] }]
+  x.plan[0].threads = [7]
+  x.executions[0].output = JSON.stringify({ ...clean, previous: [{ id: 7, status: ["open"], note: "확인" }] })
+  assert.equal(verifyPublish(x).status, "failed")
+})
+
+test("준비 뒤 기준 브랜치만 전진하고 공통 조상과 현재 조회가 같으면 경고를 유지한다", () => {
+  const x = sample()
+  x.evidence.current.base = x.evidence.after.base = "f".repeat(40)
+  assert.equal(verifyPublish(x).status, "warning")
+  x.evidence.after.base = "b".repeat(40)
+  assert.equal(verifyPublish(x).status, "failed")
+})

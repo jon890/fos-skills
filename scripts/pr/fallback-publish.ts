@@ -19,8 +19,12 @@ const failed = (summary: string): Verdict => ({ status: "failed", summary })
 const same = (a: Key, b: Key) => a.run === b.run && a.attempt === b.attempt
 const id = (n: number) => Number.isSafeInteger(n) && n > 0
 
+function hasUncheckedBlocker(threads: Thread[]) {
+  return stillBlocking(threads, []).length || threads.some((t) => t.resolved && needsCheck(t))
+}
+
 function classify(x: Execution, threads: Thread[], a: Attempt) {
-  if (x.outcome === "failure" && x.finalError?.code === "usage_exhausted" && x.output === "" && !threads.length) return "usage_exhausted"
+  if (x.outcome === "failure" && x.finalError?.code === "usage_exhausted" && x.output === "" && !hasUncheckedBlocker(threads)) return "usage_exhausted"
   if (x.outcome !== "success" || x.finalError !== null) return null
   const result = parseResult(x.output, threads)
   if (!result.complete || result.previous.length !== threads.length || new Set(result.previous.map((row) => row.id)).size !== threads.length) return null
@@ -32,13 +36,12 @@ function inspect(input: PublishInput): Verdict {
   const { pr, trust, evidence: e, plan, threads, executions } = input
   const a = e.attempts[0]
   const proof = judgePublishProof(pr, trust, e)
-  if (proof.status === "blocked" || !Array.isArray(e.attempts) || a.status !== "success" || !a.event.trim() || a.prepared.base !== e.current.base)
+  if (proof.status === "blocked" || !Array.isArray(e.attempts) || a.status !== "success" || !a.event.trim())
     return failed(proof.status === "blocked" ? proof.text : "실행 출처나 게시 직전 검토 범위를 확인할 수 없다")
   const pub = a.published
   if (![plan, threads, executions, a.parts].every(Array.isArray)) return failed("부분 자료가 빠졌다")
   if (pub.result === "skipped") {
-    if (plan.length || executions.length || stillBlocking(threads, []).length || threads.some((t) => t.resolved && needsCheck(t)) || proof.status !== "passed")
-      return failed("직전 리뷰 완료를 확인할 수 없다")
+    if (plan.length || executions.length || hasUncheckedBlocker(threads) || proof.status !== "passed") return failed("직전 리뷰 완료를 확인할 수 없다")
     return { status: "skipped", summary: "같은 범위의 직전 리뷰 완료를 유지한다" }
   }
   const { count, input: key } = a.prepared
