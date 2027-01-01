@@ -40,12 +40,10 @@ import {
   activityPrRows,
   failText,
   checkSummary,
-  mergeVerdict,
   ciPassed,
   CLOUD_STATES,
   PROBLEMS,
   stuckProblems,
-  fixState,
   waitText,
   clockOf,
   mergeLine,
@@ -1887,9 +1885,8 @@ async function readSummaryOnce($) {
   }
   if (!readSummaryView) return
   const before = JSON.stringify(summaryView)
-  now = await $.clock.now()
   const fresh = await readSummaryView()
-  if (root !== (await boardRoot($))) return
+  if (root !== rootDir) return
   if (fresh.round?.id !== summaryView?.round?.id) folded.delete("sync")
   summaryView = fresh
   if (comparedHere(summaryView.summary, pressedRounds)) {
