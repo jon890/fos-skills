@@ -630,7 +630,7 @@ export function setup(ctx: PanelContext) {
       }
       if (snapshot.selected) approvals.reconcile(snapshot.selected, data)
       if (snapshot.selected) controls.reconcile(snapshot.selected, results, data)
-      publish({ ...data, warnings, missing, history: results.history.filter((row) => row.retry || row.label === "전달 확인 중" || (row.label === "답변" && row.title !== "전달 완료")), results })
+      publish({ ...data, warnings, missing, history: results.history.filter((row) => row.retry || row.pendingDelivery), results })
     } catch {
       if (!signal.aborted) {
         approvals.reset()

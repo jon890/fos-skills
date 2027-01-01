@@ -365,9 +365,13 @@ test("열기 동의 응답을 대역으로 받으면 취소할 때 초안을 유
   assert.deepEqual(open.input, second.input)
   assert.equal(open.input.body, "처음 입력")
   fake.results.requests = [open.input.id]
-  fake.results.history = [{ label: "접수", title: "접수 내역", tone: "success" }]
+  fake.results.history = [
+    { label: "접수", title: "접수 내역", tone: "success" },
+    { label: "승인 기록", title: "전달을 확인할 승인", tone: "neutral", pendingDelivery: true },
+  ]
   await view.post("board.changed", null)
   assert.ok(!view.find({ text: "접수 내역" }))
+  assert.ok(view.find({ text: "전달을 확인할 승인" }))
   assert.ok(!JSON.stringify(view.tree()).includes("처음 입력"))
   assert.deepEqual(view.errors, [])
   await view.unmount()

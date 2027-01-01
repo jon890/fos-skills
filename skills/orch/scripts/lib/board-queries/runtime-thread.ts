@@ -88,6 +88,7 @@ function results(target: Target): Results {
   const requests = read("요청", () => requestHistory(target.root)) ?? []
   const lines: Line[] = requests.map((row) => ({
     item: show(row.item),
+    pendingDelivery: row.state === "sent" && row.delivery !== "delivered",
     ...(row.delivery === "ready" && row.state === "sent" ? { retry: row.id } : {}),
     label: row.state === "sent" && row.delivery !== "delivered" ? (row.delivery === "ready" ? "전달 대기" : "전달 확인 중") : states[row.state],
     tone: row.state === "failed" ? "danger" : "neutral",
@@ -105,11 +106,18 @@ function results(target: Target): Results {
   for (const entry of decisions) {
     if (entry.state === "open") continue
     const delivery = entry === recent ? (readPressSignal(entry) ? "전달 확인" : "전달 확인 중") : ""
-    lines.push({ label: statesByCard[entry.state], title: show(entry.title) + " · v" + entry.version, detail: [show(entry.note), delivery].filter(Boolean).join("\n"), tone: "neutral" })
+    lines.push({
+      pendingDelivery: entry === recent && delivery === "전달 확인 중",
+      label: statesByCard[entry.state],
+      title: show(entry.title) + " · v" + entry.version,
+      detail: [show(entry.note), delivery].filter(Boolean).join("\n"),
+      tone: "neutral",
+    })
   }
   const replies = read("답변", () => replyHistory(target.root)) ?? []
   for (const row of replies)
     lines.push({
+      pendingDelivery: row.state !== "delivered",
       label: "답변",
       tone: row.state === "failed" ? "danger" : "neutral",
       title: { checking: "전달 확인 중", delivered: "전달 완료", failed: "전달 실패" }[row.state],
