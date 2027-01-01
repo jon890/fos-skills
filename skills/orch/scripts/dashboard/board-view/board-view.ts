@@ -1,4 +1,4 @@
-import { createBoardState, matches, owners, type Activity, type Board, type Part, type Pull } from "./state.ts"
+import { createBoardState, matches, owners, type Activity, type Board, type Item, type Part, type Pull } from "./state.ts"
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, ...children: (Node | string)[]) {
   const node = document.createElement(tag)
@@ -65,6 +65,14 @@ function time(at: string) {
   return Number.isNaN(date.valueOf()) ? "" : date.toLocaleString("ko-KR", { timeZone: "Asia/Seoul" }) + " (한국 시간)"
 }
 
+const doing = ["doing", "진행 중", "▶"] as const
+const waiting = ["wait", "대기", "◇"] as const
+const groups = [["decide", "결정 필요", "◆"], doing, waiting, ["done", "완료", "✓"]] as const
+
+function groupItems(items: Item[], [key, label]: (typeof groups)[number]) {
+  return items.filter((item) => item.status === key || item.status === label)
+}
+
 const labels = { board: "작업", live: "질문과 담당", approvals: "승인 대기", prs: "PR", cloud: "클라우드 작업", plan: "이슈 계획" }
 
 export function createBoardView(root: HTMLElement, request = fetch, write?: (text: string) => Promise<void>) {
@@ -127,7 +135,9 @@ export function createBoardView(root: HTMLElement, request = fetch, write?: (tex
     select.disabled = !repos.length
     search.disabled = !selected || state.failed
     retry.textContent = state.failed ? "다시 시도" : "새로고침"
-    status.textContent = state.message || [selected?.label, "작업보드", state.copied].filter(Boolean).join(" · ")
+    const items = results.board?.data
+    const totals = items && `전체 진행 중 ${groupItems(items, doing).length}건 · 대기 ${groupItems(items, waiting).length}건`
+    status.textContent = state.message || [selected?.label, "작업보드", totals, state.copied].filter(Boolean).join(" · ")
     const href = results.plan?.data?.href
     if (typeof href !== "string" || !/^\/board\/plan\/[a-zA-Z0-9_-]+$/.test(href)) plan.replaceChildren()
     else if (plan.firstElementChild?.getAttribute("href") !== href) {
@@ -179,18 +189,13 @@ export function createBoardView(root: HTMLElement, request = fetch, write?: (tex
     }
     if (alerts.children.length > 1) fragment.append(alerts)
     for (const part of ["live", "approvals", "plan", "board", "prs", "cloud"] as const) notice(part)
-    const items = results.board?.data
     const live = results.live?.data?.workers
     const prs = results.prs?.data
     const filtered = items?.filter((i) => matches(i, search.value, live))
     if (items && !filtered?.length) fragment.append(el("p", items.length ? "검색 결과가 없어요." : "작업이 없어요."))
-    for (const [key, label, mark] of [
-      ["decide", "결정 필요", "◆"],
-      ["doing", "진행 중", "▶"],
-      ["wait", "대기", "◇"],
-      ["done", "완료", "✓"],
-    ]) {
-      const rows = filtered?.filter((i) => i.status === key || i.status === label)
+    for (const definition of groups) {
+      const [key, label, mark] = definition
+      const rows = filtered && groupItems(filtered, definition)
       if (!rows?.length) continue
       const group = fold(key, mark + " " + label + " · " + rows.length, true)
       group.setAttribute("data-tone", key)
