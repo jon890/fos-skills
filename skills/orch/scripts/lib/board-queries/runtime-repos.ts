@@ -20,12 +20,38 @@ export function runtimeRepos(source: Source = fresh, fixedRoot?: string, binding
   const approvalScopes = new Map<string, string>()
   let tail = Promise.resolve()
 
-  function snapshot(signal?: AbortSignal) {
+  // 아직 시작하지 않은 조회끼리만 합친다. 자료 수집이 끝난 뒤에는 반드시 새 검사에 들어간다.
+  let pending: { signals: Set<AbortSignal | undefined>; result: ReturnType<typeof enqueue> } | undefined
+
+  function snapshot(signal?: AbortSignal, share = false) {
+    if (share && pending) {
+      pending.signals.add(signal)
+      return pending.result
+    }
+    const signals = new Set([signal])
+    const result = enqueue(signals)
+    pending = share ? { signals, result } : undefined
+    return result
+  }
+
+  function enqueue(signals: Set<AbortSignal | undefined>) {
     const next = tail
       .then(async () => {
-        if (signal?.aborted) return null
-        const read = await source(signal)
-        if (!read.ok || signal?.aborted) return null
+        if (pending?.signals === signals) pending = undefined
+        const controller = new AbortController()
+        const cancel = () => {
+          if ([...signals].every((signal) => signal?.aborted)) controller.abort()
+        }
+        cancel()
+        if (controller.signal.aborted) return null
+        for (const signal of signals) signal?.addEventListener("abort", cancel)
+        let read: RuntimeSource
+        try {
+          read = await source(controller.signal)
+        } finally {
+          for (const signal of signals) signal?.removeEventListener("abort", cancel)
+        }
+        if (!read.ok || controller.signal.aborted) return null
         const access = new Map(read.repos.map((row) => [row.root, row.access]))
         // Claude Code는 호출마다 새 프로세스다. 시작 폴더 하나만 노출하고 같은 실체와 구성에서만 이전 호출의 번호를 받는다.
         // 패널의 작업 스레드는 호스트가 대조한 같은 대상과 실행 구성에만 원래 키와 버전을 연결한다.
@@ -62,13 +88,14 @@ export function runtimeRepos(source: Source = fresh, fixedRoot?: string, binding
     return { ok: true, repos }
   }
 
-  async function resolve(
+  async function check(
     { key, version }: { key: string; version: string },
     signal?: AbortSignal,
     opened?: { scope: string; run: string } | "receipt",
+    share = false,
   ): Promise<{ ok: true; target: RuntimeTarget; sameVersion: boolean } | Failure> {
-    const result = await snapshot(signal)
-    if (!result) return { ok: false, kind: "unavailable" }
+    const result = await snapshot(signal, share)
+    if (!result || signal?.aborted) return { ok: false, kind: "unavailable" }
     const row = result.byKey.get(key)
     if (!row) return { ok: false, kind: "missing" }
     const access = result.access.get(row.root)
@@ -76,7 +103,7 @@ export function runtimeRepos(source: Source = fresh, fixedRoot?: string, binding
     const scope = JSON.stringify(access)
     if (opened !== "receipt" && (opened ? scope !== opened.scope || row.runs[0] !== opened.run : row.version !== version)) return { ok: false, kind: "changed" }
     const { owner, board } = access
-    return { ok: true, sameVersion: row.version === version, target: { scope, root: row.root, runs: row.runs, owner, board } }
+    return { ok: true, sameVersion: row.version === version, target: { scope, root: row.root, runs: [...row.runs], owner, board } }
   }
 
   // 조회용 콜백에만 경로와 Run을 준다. 작업 중 대상이 바뀌면 자료를 버린다.
@@ -94,15 +121,19 @@ export function runtimeRepos(source: Source = fresh, fixedRoot?: string, binding
     )
       return { ok: false, kind: "missing" }
     const { key, version } = request
-    const before = await resolve({ key, version }, signal)
+    const before = await check({ key, version }, signal, undefined, true)
     if (!before.ok) return before
     try {
       const data = await read(before.target)
-      const after = await resolve({ key, version }, signal)
+      const after = await check({ key, version }, signal, undefined, true)
       return after.ok ? { ok: true, data } : after
     } catch {
       return { ok: false, kind: "unavailable" }
     }
   }
+  function resolve(request: { key: string; version: string }, signal?: AbortSignal, opened?: { scope: string; run: string } | "receipt") {
+    return check(request, signal, opened)
+  }
+
   return { list, query, resolve }
 }
