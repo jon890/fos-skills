@@ -144,3 +144,10 @@ test("GitHub CLI가 직접 로그인 방법을 안내한 경우만 사용자 조
   assert.equal(pullFailure("HTTP 401").userAction, undefined)
   assert.equal(pullFailure("To get started with GitHub CLI, please run:  gh auth login").userAction, "login")
 })
+
+test("첫 조회가 일부만 성공해도 다음 실패의 상세에 확인한 행이 남고 성공 시각은 생기지 않는다", () => {
+  const read = lookupWindow()
+  const gaps: LookupGap[] = [{ run: "", cause: "pulls" }]
+  read("a", ["pulls"], gaps, now, { pulls: ["#1 주문"] })
+  assert.deepEqual(read("a", [], gaps, now + 5000, { pulls: [] })[0].details, ["이전 조회 · #1 주문"])
+})

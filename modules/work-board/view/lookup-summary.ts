@@ -86,7 +86,7 @@ export function lookupWindow() {
         const confirmed = new Set(current.map(identity))
         const older = (saved.get(section) ?? []).filter((text) => !confirmed.has(identity(text)))
         if (older.length) missing.details.push(...older.map((text) => "이전 조회 · " + text))
-        if (saved.has(section)) saved.set(section, [...current, ...older])
+        saved.set(section, [...current, ...older])
       } else if (complete.includes(section)) saved.set(section, current)
     }
     return rows
