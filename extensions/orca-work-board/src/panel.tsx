@@ -105,7 +105,7 @@ function panelControls(board: ReturnType<typeof boardWindow<BoardView>>, signal:
   }
   async function start(name: string, action: Action) {
     if (signal.aborted || jobs.get(name)?.status === "running") return
-    const job: Job = { action, status: "running", previousRound: read(state).view?.results.sync?.startedAt }
+    const job: Job = { action, status: "running", previousRound: read(state).view?.results.sync?.startedAt ?? jobs.get(name)?.previousRound }
     jobs.set(name, job)
     redraw()
     try {

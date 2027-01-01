@@ -861,10 +861,12 @@ test("작업 스레드 제한 뒤 이전 성공을 복원하지 않고 새 회�
     await view.select({ label: "저장소" }, "가")
     await view.press({ text: "동기화" })
     assert.ok(!view.find({ text: "지난 성공" }) && view.find({ text: "동기화 재시도" }))
+    await view.press({ text: "동기화 재시도" })
+    assert.ok(!view.find({ text: "지난 성공" }) && view.find({ text: "동기화 재시도" }))
     fake.results.sync = { startedAt: 2, running: true, failed: false, line: { label: "동기화", title: "자료 조회 중", tone: "accent" } }
     await view.press({ text: "새로고침" })
     assert.ok(view.find({ text: "자료 조회 중" }))
-    assert.equal(fake.actions.filter((a) => a.verb === "sync").length, 1)
+    assert.equal(fake.actions.filter((a) => a.verb === "sync").length, 2)
   } finally {
     await view.unmount()
   }
