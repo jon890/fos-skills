@@ -726,6 +726,7 @@ function content(view: Rendered, selected: Choice) {
             {c.foldedProgress ? <Text tone={c.tone}>{c.foldedProgress}</Text> : null}
             {detail}
             {c.places.item === "bar" ? badge() : null}
+            {c.answering ? <Text tone="accent">답 기다림</Text> : null}
           </Row>
           {c.currentLine ? <Text weight="semibold">{c.currentLine}</Text> : null}
           {c.status !== "doing" && c.summary ? <Text weight="semibold">{c.status === "decide" ? summary(c.summary) : c.summary}</Text> : null}

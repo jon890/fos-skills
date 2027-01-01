@@ -2272,6 +2272,7 @@ export function register(on) {
       activityByItem.set(items[index], { rows, allRows, working, activity })
       const card = cardData(item)
       card.working = !done && activity.active
+      if (!done && [...activity.workers.values()].some((state) => state.answering)) card.answering = true
       // 작업 중이거나 답을 기다리는 단계는 접힌 나머지 단계의 수에 넣지 않는다.
       if (!done)
         for (const part of card.parts)
@@ -2636,6 +2637,7 @@ export function register(on) {
           ...(detail ? [detail] : []),
           ...(cause ? [Text({ key: "cause-line", bold: true, color: section.color, wrap: "wrap", children: [causeWaitText(cause, rootDir)] })] : []),
           ...(section.places.item === "bar" ? [workingBadge()] : []),
+          ...(section.answering ? [Text({ key: "answering", color: "cyan", children: ["답 기다림"] })] : []),
           ...(lost ? [Text({ key: "lost", color: "red", bold: true, children: ["⚠ 끊긴 worker " + lost] })] : []),
           ...(noted ? [Text({ key: "noted", color: "red", bold: true, children: ["확인할 worker " + noted] })] : []),
           ...(stalled !== null ? [Text({ key: "stalled", color: "yellow", children: ["worker 없음 " + spanText(stalled)] })] : []),

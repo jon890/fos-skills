@@ -1,3 +1,4 @@
+import { parseStepMark } from "../step-marks.ts"
 import { activityPlaces } from "./activity-frame.ts"
 import { sortBoardItems } from "../priority.ts"
 import { itemProgress, stepRows, prRowsAfter, waitReasons, waitCauses, waitCauseGroups } from "../wait-reasons.ts"
@@ -54,6 +55,15 @@ function time(value?: string) {
   return value && Number.isFinite(Date.parse(value)) ? localTime.format(new Date(value)) : ""
 }
 
+// 저장된 단계 조건은 실행 규칙이다. 담당이 실제 답을 기다리는지는 별도 활동 자료로만 정한다.
+function stageText(raw: string, done: boolean) {
+  const numbered = parseStepMark(raw)
+  const parsed = numbered ?? parseStepMark("1. " + raw)
+  if (!parsed?.mark) return raw
+  const condition = parsed.mark === "wait" && !done ? (parsed.condition ? "대기 조건 · " + parsed.condition : "대기") : ""
+  return (numbered ? parsed.number + ". " : "") + [parsed.body, condition].filter(Boolean).join("\n")
+}
+
 // 패널에 보낼 필드만 고른다. 경로, 명령, 배정 번호와 원본 객체를 넘기지 않는다.
 export function cardData(item: Item, show: (value: unknown) => string = (v) => (typeof v === "string" ? v : ""), live?: Live) {
   const status = item.status as Status
@@ -90,7 +100,7 @@ export function cardData(item: Item, show: (value: unknown) => string = (v) => (
   const insert = prRowsAfter(steps.filter((s) => s.step)) + 1
   let stepNumber = 0
   steps.forEach((step, stepIndex) => {
-    const text = show(step.text)
+    const text = show(stageText(step.text, step.state === "done"))
     const match = step.step && status !== "done" && step.state !== "done" ? live?.steps[stepNumber + (stepNumber >= insert ? planned.length : 0)] : undefined
     const active = match?.activity
     if (step.step) stepNumber++
@@ -155,13 +165,18 @@ export function cardData(item: Item, show: (value: unknown) => string = (v) => (
   })
   const progress = itemProgress(item) || "진행률 미확인"
   const summary =
-    status === "done" ? "" : status === "wait" ? show(waitReasons(item)[0]) : current || parts.find((p) => p.kind === "pr" && p.group === "now")?.body || (numbers[0] ? "PR #" + numbers[0] : "")
+    status === "done"
+      ? ""
+      : status === "wait"
+        ? show(stageText(waitReasons(item)[0] ?? "", false))
+        : current || parts.find((p) => p.kind === "pr" && p.group === "now")?.body || (numbers[0] ? "PR #" + numbers[0] : "")
   return {
     id: show(item.id),
     title: show(item.title) || show(item.id),
     status,
     priority: typeof item.priority === "number" ? item.priority : undefined,
     working: status !== "done" && !!live?.working,
+    answering: status !== "done" && parts.some((row) => !row.ended && row.answering),
     progress,
     summary,
     parts,
@@ -200,13 +215,14 @@ export function boardCards(items: CardData[], open: ReadonlySet<string>, causes:
       const foldedProgress = !showBar && !expanded ? label + " " + data.progress : ""
       const bar = showBar ? progressBar(data.progress, 10) : null
       const currentLine = status === "doing" && !expanded && data.summary ? "▶ " + data.summary : ""
+      const answering = !expanded && data.answering
       const places = activityPlaces({
         status,
         expanded,
         active: data.working,
         rows: rows.map((r) => ({ kind: r.kind === "worker" || r.kind === "pr" ? r.kind : "step", ended: !!r.ended, working: r.working, answering: r.answering })),
       })
-      return { ...data, mark, color, label, tone, toggle, expanded, rows, mutedTitle, showBar, bar, currentLine, places, foldedProgress, hasDetails: parts.length > 0 }
+      return { ...data, answering, mark, color, label, tone, toggle, expanded, rows, mutedTitle, showBar, bar, currentLine, places, foldedProgress, hasDetails: parts.length > 0 }
     })
   const section = (status: Status) => cards.filter((c) => c.status === status)
   const doing = section("doing"),

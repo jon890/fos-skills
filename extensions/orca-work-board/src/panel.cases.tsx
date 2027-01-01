@@ -1,4 +1,4 @@
-import { items, title, cycle } from "../../work-board/tests/first-view-data.ts"
+import { items, title, cycle, waitingStep } from "../../work-board/tests/first-view-data.ts"
 import { cardData } from "../../../modules/work-board/view/index.ts"
 declare const BOARD_VERSION: string
 import { assert, mockHost, mount, test } from "orca/testing"
@@ -834,6 +834,44 @@ test("여러 활동이 한 주기를 공유하고 숨기거나 답을 기다릴 
     assert.ok(view.find({ text: "답 기다림" }))
     assert.ok(!view.find({ text: "동작 줄이기" }))
     assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test("단계의 대기 조건과 담당의 실제 답 대기를 구분하고 접거나 펼쳐도 내부 표시를 숨긴다", async () => {
+  let asking = false
+  const host = mockHost({
+    requests: {
+      "board.read": (q: Query) => {
+        const data =
+          q.part === "list"
+            ? [{ key: "one", version: "v", label: "주문", main: true, readable: true, preferred: true, approvalScope: null }]
+            : q.part === "results"
+              ? { history: [], sources: {} }
+              : {
+                  sources: {},
+                  history: [],
+                  attention: [],
+                  cards: [cardData(waitingStep, undefined, { working: false, steps: [{ text: "배포", state: "now", activity: asking ? "answering" : undefined }], workers: [] })],
+                }
+        return { ok: true as const, next: null, version: "a", text: JSON.stringify(data) }
+      },
+    },
+  })
+  const view = await mount(panel, { host })
+  const body = () => JSON.stringify(view.tree())
+  try {
+    assert.ok(body().includes("대기 조건 · 사용자 검토"))
+    assert.ok(!body().includes("[wait:") && !body().includes("답 기다림"))
+    asking = true
+    await view.press({ text: "새로고침" })
+    assert.ok(body().includes("답 기다림"))
+    await view.press({ text: "자세히" })
+    await view.press({ text: "남은 단계 1개 펼치기" })
+    assert.ok(!body().includes("[wait:") && !body().includes("[auto]"))
+    assert.ok(body().includes("대기 조건 · 사용자 검토"))
+    assert.ok(view.find({ text: "답 기다림" }))
   } finally {
     await view.unmount()
   }
