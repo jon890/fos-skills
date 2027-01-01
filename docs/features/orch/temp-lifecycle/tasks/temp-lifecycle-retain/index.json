@@ -1,0 +1,36 @@
+{
+  "name": "temp-lifecycle-retain",
+  "description": "반납과 보존 판정",
+  "pr_scope": "발급한 임시 폴더의 사용 종료와 자료 보존을 모의 판정한다.",
+  "deferred": [
+    {
+      "what": "삭제와 복구, 운영 연동",
+      "why": "격리 검증 뒤에만 허용",
+      "after": "보존 판정 머지 뒤"
+    }
+  ],
+  "status": "pending",
+  "created_at": "2027-01-01",
+  "spec": "docs/features/orch/temp-lifecycle/spec.md",
+  "design": "docs/features/orch/temp-lifecycle/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": [
+    "REQ2",
+    "REQ3",
+    "REQ4"
+  ],
+  "total_phases": 1,
+  "current_phase": 1,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "deep",
+      "requirements": [
+        "REQ2",
+        "REQ3",
+        "REQ4"
+      ]
+    }
+  ]
+}
