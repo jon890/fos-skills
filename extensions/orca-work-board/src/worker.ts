@@ -18,9 +18,9 @@ export default function activate(orca: OrcaWorkerApi) {
   )
   orca.events.on("workspace.changed", ({ context }) => monitor.focus(context))
 
-  async function session(panel: PanelCaller, generation?: string | null, first = false) {
+  async function session(panel: PanelCaller, generation?: string | null, first = false, onChanged?: () => void) {
     if (!allowed(panel)) return
-    const space = await monitor.inspect()
+    const space = await monitor.inspect(onChanged)
     if (!space || !monitor.live(space) || (!first && generation !== space.generation)) return
     const current = () => monitor.current(space)
     runtime ??= installedPanel(
@@ -50,8 +50,11 @@ export default function activate(orca: OrcaWorkerApi) {
     const denied = { ok: false, kind: "denied" } as const
     const { generation, ...query } = input ?? {}
     const first = query.part === "list" && query.cursor === null && generation == null
-    const selected = await session(panel, generation, first)
-    if (!selected || signal.aborted) return denied
+    let changed = false
+    const selected = await session(panel, generation, first, () => {
+      changed = true
+    })
+    if (!selected || signal.aborted) return first && changed && !signal.aborted ? ({ ok: false, kind: "changed" } as const) : denied
     const result = await selected.runtime.read(query, signal, selected.space.root)
     if (signal.aborted || !(await selected.current())) return denied
     return result.ok ? { ...result, generation: selected.space.generation } : result

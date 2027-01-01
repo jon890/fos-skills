@@ -511,7 +511,7 @@ export function setup(ctx: PanelContext) {
           if (signal.aborted) throw new Error()
           if (answer.ok && command.part === "list" && !cursor) workspace = answer.generation ?? null
           if (!answer.ok) {
-            if (answer.kind === "changed" && cursor) break
+            if (answer.kind === "changed" && (cursor || command.part === "list")) break
             return answer
           }
           if (!answer.version || (version !== null && answer.version !== version) || (answer.next && seen.has(answer.next))) break

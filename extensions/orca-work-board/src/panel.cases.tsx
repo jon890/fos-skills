@@ -876,3 +876,28 @@ test("단계의 대기 조건과 담당의 실제 답 대기를 구분하고 접
     await view.unmount()
   }
 })
+
+test("첫 목록 조회 중 작업 공간이 바뀌면 한 번 다시 읽고 권한 오류와 반복 변경은 중단한다", async () => {
+  for (const kind of ["once", "changed", "denied"] as const) {
+    let calls = 0
+    const host = mockHost({
+      requests: {
+        "board.read": (q: Query) => {
+          assert.equal(q.part, "list")
+          assert.equal(q.cursor, null)
+          if (++calls > 1 && kind === "once") return { ok: true as const, version: "v", next: null, text: "[]" }
+          return { ok: false as const, kind: kind === "denied" ? ("denied" as const) : ("changed" as const) }
+        },
+      },
+    })
+    const view = await mount(panel, { host })
+    try {
+      assert.equal(calls, kind === "denied" ? 1 : 2)
+      const message =
+        kind === "denied" ? "이 저장소를 읽을 권한이 없습니다." : kind === "changed" ? "조회 중 내용이 바뀌었습니다. 다시 확인합니다." : "열린 메인이 없습니다. 저장소에서 메인을 열어 주세요."
+      assert.ok(view.find({ text: message }))
+    } finally {
+      await view.unmount()
+    }
+  }
+})
