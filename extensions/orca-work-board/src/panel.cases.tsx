@@ -1132,3 +1132,41 @@ test("일부만 읽은 열린 PR을 작성자로 걸러도 전체와 검사 실�
     await view.unmount()
   }
 })
+
+for (const status of ["doing", "wait"])
+  test(`${status === "doing" ? "진행" : "대기"} 카드의 문의는 새 작업 초안을 유지하고 해당 카드에 답을 표시한다`, async () => {
+    const calls: unknown[] = []
+    const token = "item_" + "a".repeat(64)
+    const host = mockHost({
+      requests: {
+        "board.read": (q: Query) => {
+          const rows =
+            q.part === "list"
+              ? [{ key: "one", label: "상점", preferred: true, main: true, readable: true, version: "v", approvalScope: null }]
+              : q.part === "results"
+                ? { history: [], sources: {} }
+                : {
+                    history: [],
+                    sources: {},
+                    attention: [],
+                    cards: [{ id: "one", status, title: "상품 확인", parts: [], summary: "배포 대기" }],
+                    inquiries: { [JSON.stringify(["item", "one"])]: calls.length ? { text: "R1 · 답변 · 검사 중" } : { action: "ask", token } },
+                  }
+          return { ok: true as const, generation: "window", version: "v", next: null, text: JSON.stringify(rows) }
+        },
+        "board.inquiry": (input) => {
+          calls.push(input)
+          return true
+        },
+      },
+    })
+    const view = await mount(panel, { host })
+    if (status === "wait") await view.press({ text: "대기 보기" })
+    await view.type({ label: "상점 · 새 작업" }, "남겨 둔 초안")
+    await view.press({ text: "확인 요청" })
+    assert.deepEqual(calls, [{ token, generation: "window" }])
+    const tree = JSON.stringify(view.tree())
+    assert.ok(tree.includes("남겨 둔 초안") && tree.includes("R1 · 답변 · 검사 중"))
+    assert.deepEqual(view.errors, [])
+    await view.unmount()
+  })

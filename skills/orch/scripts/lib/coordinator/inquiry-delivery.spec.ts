@@ -6,7 +6,7 @@ import { test } from "node:test"
 import { issueInquiryTicket } from "../../../../../modules/work-board/view/inquiry.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { repoGit } from "../../../tests/helpers/repo-git.ts"
-import { bindItemInquiry } from "../board-queries/runtime-inquiry.ts"
+import { inquiryList, submitInquiry } from "../board-queries/runtime-inquiry.ts"
 import { inquiryRoot, type InquiryInput } from "./inquiry-delivery.ts"
 import { answerRequest, archiveRequest, deliverInquiry, panelRequests, readRequestStrict, registerDelivery, registerInquiry, requestText, requestsDir, retryDelivery } from "./requests.ts"
 
@@ -155,6 +155,8 @@ test("명확한 거절 뒤 명시적으로 다시 보낼 때 원본 버전과 �
     registerInquiry(q)
     modes.reject = true
     assert.equal(deliverInquiry(q, 1).record?.panel_notice, "ready")
+    deliverInquiry(q, 1, 1)
+    assert.equal(sent.length, 1)
     target.ownerAllowed = false
     assert.throws(() => deliverInquiry(q, 1))
     target.ownerAllowed = true
@@ -201,24 +203,36 @@ test("진행과 대기 카드의 실제 저장 원본을 다시 읽고 사라진
     const access = { owner: root, home: root, board, identity: ["1"], ownerIdentity: ["1"] }
     const inspect = () => ({ ok: true as const, repos: [{ root, label: "예시", runs: ["original"], access }] })
     let window = "창 1"
-    const bind = () => bindItemInquiry(root, "same", () => window, 0, inspect)
+    const scope = () => ({ root, selection: window })
+    const bind = () => Object.values(inquiryList(scope(), inspect)).find((row) => row.token?.startsWith("item_"))
+    const click = (token: string) => submitInquiry(scope(), { token }, inspect)
     const save = (status: string, createdAt?: string) => writeFileSync(board, JSON.stringify({ items: [{ id: "same", title: "진행 작업", status, createdAt, details: ["1. 검토"] }] }))
     save("doing")
-    assert.equal(bind(), null)
+    assert.equal(bind(), undefined)
     save("doing", "2027-01-01T00:00:00Z")
-    const first = bind()!
+    const first = bind()!.token!
     window = "창 2"
-    assert.throws(() => first.submit({ token: first.token }))
-    const second = bind()!
+    assert.equal(click(first), false)
+    const second = bind()!.token!
     save("wait", "2027-01-01T00:00:00Z")
-    assert.throws(() => second.submit({ token: second.token }))
-    const last = bind()!
-    assert.throws(() => last.submit({ token: first.token }))
-    assert.equal(last.submit({ token: last.token })?.delivery_state, "delivered")
-    assert.equal(last.submit({ token: last.token })?.number, 1)
+    assert.equal(click(second), false)
+    const last = bind()!.token!
+    assert.equal(click(last), true)
+    assert.equal(click(last), false)
+    assert.equal(readRequestStrict(root, 1)?.delivery_state, "delivered")
     assert.equal(sent.length, 1)
+    const done = answerRequest(root, 1, "done", null, "original", new Date().toISOString(), {
+      scopeVersion: 1,
+      result: { merged_prs: [], deployment: "not_required", summary: "이전 답" },
+      knowledge: { mode: "auto" },
+    })
+    assert.ok(done.ok)
+    assert.match(bind()!.text!, /이전 답/)
+    assert.equal(click(last), false)
+    save("wait", "2027-01-02T00:00:00Z")
+    assert.equal(bind()?.text, undefined)
     writeFileSync(board, '{"items":[]}')
-    assert.throws(() => last.submit({ token: last.token }))
+    assert.equal(click(last), false)
   }))
 
 test("한 창이 번호 잠금을 기다리는 동안 다른 창이 먼저 접수하면 잠금 뒤 처음 번호를 돌려준다", () =>

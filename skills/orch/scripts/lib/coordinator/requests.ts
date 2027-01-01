@@ -973,6 +973,10 @@ function deliverPanel(record: RequestRecord, main: string | null): DeliveryRetry
 
 function verifyInquiryAccess(q: InquiryInput) {
   ensureRoots(q)
+  if (q.access) {
+    if (!q.access()) throw new Error("문의 권한을 확인할 수 없습니다.")
+    return
+  }
   const now = q.resolve()
   ensureRoots(q)
   if (!now?.ownerAllowed || !now.sourceAllowed) throw new Error("문의 권한을 확인할 수 없습니다.")
@@ -983,12 +987,13 @@ export function registerInquiry(q: InquiryInput, lock: LockOptions = {}) {
   return registerDelivery({ inquiry: q }, () => q.ticket.main, lock)
 }
 
-export function deliverInquiry(q: InquiryInput, number: number): DeliveryRetry {
+export function deliverInquiry(q: InquiryInput, number: number, expectedVersion?: number): DeliveryRetry {
   verifyInquiryAccess(q)
   return lockRequest(q.root, number, () => {
     verifyInquiryAccess(q)
     const record = readRequestStrict(q.root, number)
     if (!record || !isInquiry(record)) return { record: null, boards: [] }
+    if (expectedVersion !== undefined && record.response_version !== expectedVersion) return { record, boards: [] }
     const verdict = checkInquiry(q, record)
     if (verdict === "denied") throw new Error("대상 저장소를 읽을 수 없습니다.")
     if (verdict === "skip") return { record, boards: [] }

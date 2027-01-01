@@ -5,6 +5,7 @@ import { pullFailure, lookupWindow, visiblePullCounts, boardCards, cardData, blo
 import { approvalLines, comparisonText, reportRows, summary } from "../../../modules/work-board/view/report.ts"
 import { STUCK_MS } from "../../../skills/orch/scripts/core/stuck-prs.ts"
 import { confirmation } from "../../../modules/work-board/approval/confirmation.ts"
+import { inquiryKey, sessionOnly } from "../../../modules/work-board/view/inquiry.ts"
 import { runtimePane } from "./runtime.ts"
 export { questionText, countQuestions, parseQuestions, alertNoteText, errorSummary, autoAlertKind } from "../../../skills/orch/scripts/lib/board-queries/board-questions.ts"
 export {
@@ -359,7 +360,7 @@ function readDeliveries($, root) {
 function startInputs($) {
   if (paneOpen && !inputs && approvalSelf.worker === false) {
     inputs = runtimePane(
-      async (command) => JSON.parse(await run($, ["node", $.plugin.root + "/extensions/work-board/bin/runtime.ts", JSON.stringify(command)], 120000)),
+      async (command, selection) => JSON.parse(await run($, ["node", $.plugin.root + "/extensions/work-board/bin/runtime.ts", ...(selection ? [selection] : []), JSON.stringify(command)], 120000)),
       () => $.ui.invalidate("ui.render"),
       (text) => $.ui.toast(text),
     )
@@ -1452,6 +1453,7 @@ async function loadGithub($) {
     const { queue, error } = await readQueue($, prs)
     if (selectedRoot !== rootDir) return
     live.prs = prs
+    if (prs.length) void inputs?.refresh(live.runId, true)
     live.queue = queue
     if (error) live.errors.queue = error
     else delete live.errors.queue
@@ -2462,6 +2464,7 @@ export function register(on) {
     }
 
     // 클라우드 작업 한 줄. 제목에 세션 주소를 건다. 링크를 못 그리는 터미널은 Link 가 주소를 글자로 붙인다
+    const inquire = (...parts) => runtime?.inquiry?.(inquiryKey(...parts)) ?? []
     const cloudTitle = (row) => {
       const title = row.title || row.id
       return row.url ? Link({ key: "link", href: row.url, children: [Text({ color: "cyan", underline: true, children: [title] })] }) : title
@@ -2494,7 +2497,7 @@ export function register(on) {
         key: "cloud-" + row.id,
         paddingLeft: inItem ? 4 : 0,
         flexDirection: "column",
-        children: [line, ...(lost ? [dim("url", "  세션 주소를 읽지 못했어요. 웹 목록에서 orch-" + row.id + " 를 찾아요")] : [])],
+        children: [line, ...inquire("session", row.id), ...(lost ? [dim("url", "  세션 주소를 읽지 못했어요. 웹 목록에서 orch-" + row.id + " 를 찾아요")] : [])],
       })
     }
     // 항목 아래의 클라우드 작업은 요약 한 줄이고 버튼이다
@@ -2630,7 +2633,10 @@ export function register(on) {
               key: "wait-causes",
               flexDirection: "column",
               children: [
-                ...cards.causes.slice(0, CAUSES_SHOWN).map((text, i) => Text({ key: "wait-cause-" + i, bold: true, wrap: "wrap", children: [text] })),
+                ...cards.causes.slice(0, CAUSES_SHOWN).flatMap((text, i) => {
+                  const { cause } = groups[i]
+                  return [Text({ key: "wait-cause-" + i, bold: true, wrap: "wrap", children: [text] }), ...inquire("wait", cause.repo || rootDir, cause.pr, cause.text)]
+                }),
                 ...(rest > 0 ? [Text({ key: "wait-cause-rest", dimColor: true, wrap: "truncate", children: ["함께 기다리는 원인 " + rest + "개 더 있음"] })] : []),
               ],
             }),
@@ -2642,6 +2648,7 @@ export function register(on) {
     // 완료 항목은 제목과 완료 진척만 먼저 보인다
     const itemView = (item, section) => {
       const done = section.status === "done"
+      const inquiry = done ? [] : inquire("item", item.id, item.createdAt, item.title)
       const bar = section.bar
       const { rows, allRows, working, activity } = activityByItem.get(item)
       const itemPrs = ownPrs(item, live.prs, rootDir)
@@ -2660,7 +2667,9 @@ export function register(on) {
         const refs = (row?.prs || []).map((pr) => ({ ...pr, repo: pr.repo || item["feature-repo"] || rootDir }))
         const active = line.id ? activity.rows.get(line.id) : undefined
         const draw = (known) => prRowLine(item, known && row ? { ...line, text: liveRowText(row, active, true) } : line, active)
-        return withPrStatuses(draw, "pr-row-" + line.key, refs, line.state === "done")
+        const rendered = withPrStatuses(draw, "pr-row-" + line.key, refs, line.state === "done")
+        const asks = refs.flatMap((pr) => (pr.merged || done ? [] : inquire("linked", item.id, row.id, pr.number, pr.repo)))
+        return asks.length ? Box({ key: "linked-" + line.key, flexDirection: "column", children: [rendered, ...asks] }) : rendered
       }
       // 제목 버튼의 요청문에는 대표 줄(작업 중 구현·후속 줄 가운데 worktree 칸과 같은 것)의 worker 하나를 넘긴다
       const lead = working.find((row) => (row.role === "impl" || row.role === "follow") && row.worktree === item.worktree)
@@ -2719,6 +2728,7 @@ export function register(on) {
           children: [
             itemHead(item, section, done, worker, activity.active, true),
             Box({ key: "now", flexDirection: "row", flexWrap: "wrap", columnGap: 2, paddingLeft: 2, children: sides }),
+            ...inquiry,
             ...(said && !cause ? [indent("now-text", 2, Text({ bold: true, wrap: "wrap", children: [said] }))] : []),
           ],
         })
@@ -2733,13 +2743,17 @@ export function register(on) {
         if (row.status === "lost") return indent(key, 2, Text({ key, color: "red", bold: true, wrap: "wrap", children: ["⚠ 끊김 " + (ROLE_LABELS[row.role] || row.role) + " " + row.worktree] }))
         return indent(key, 2, Text({ key, dimColor: true, wrap: "wrap", children: ["✓ " + workerRowLine({ ...row, live: null }, itemPrs)] }))
       }
-      const workerViews = [...working.map((row, i) => rowView("w-" + i, row)), ...allRows.filter((row) => !done && row.status === "lost").map((row, i) => rowView("wl-" + i, row))]
+      const workerViews = [
+        ...working.flatMap((row, i) => [rowView("w-" + i, row), ...(row.dispatch ? inquire("worker", row.dispatch) : inquire("loose", row.live?.id))]),
+        ...allRows.filter((row) => !done && row.status === "lost").flatMap((row, i) => [rowView("wl-" + i, row), ...inquire("worker", row.dispatch)]),
+      ]
       return Box({
         key: "item-" + item.id,
         flexDirection: "column",
         children: [
           itemHead(item, section, done, worker, section.places.item === "title"),
           ...firstCause(item, section),
+          ...inquiry,
           ...(section.showBar ? [indent("bar", 2, barView)] : []),
           ...(detail ? [indent("detail", 2, detail)] : []),
           ...(meta.length
@@ -3046,9 +3060,10 @@ export function register(on) {
       const noted = looseList.filter((worker) => workerNotes(worker, live.marks, live.alertNotes).length > 0).length
       const title = "항목에 안 붙은 worker  " + looseList.length + (noted ? "  ·  확인할 worker " + noted : "")
       const rows = () =>
-        looseList.map((worker, index) =>
+        looseList.flatMap((worker, index) => [
           workerActivityLine("w-" + worker.id, Text({ key: "w-" + worker.id, wrap: "wrap", children: ["▶ " + workerLine(worker, live.prs), ...noteTexts(worker)] }), looseActivity[index], true),
-        )
+          ...inquire("loose", worker.id),
+        ])
       return box("live-workers", "yellow", foldButton({ id: "live-workers" }, "rows", title, "  ", { bold: true, color: "yellow" }), folded.has("live-workers:rows") ? rows() : [])
     }
     const workerView = !live.errors.workers && looseList.length === 0 ? [] : [workerBox()]
@@ -3064,7 +3079,7 @@ export function register(on) {
       return box("live-clouds", "magenta", foldable ? foldButton({ id: "live-clouds" }, "rows", title, "  ", { bold: true, color: "magenta" }) : title, [
         ...(clouds.error ? [dim("ce", "읽지 못했어요: " + clouds.error)] : []),
         ...(open ? clouds.sessions.map((row) => cloudRow(row)) : []),
-        ...(open ? clouds.waits.map((row) => Text({ key: "cloud-wait-" + row.id, dimColor: true, wrap: "wrap", children: ["☁ " + cloudWaitText(row)] })) : []),
+        ...(open ? clouds.waits.flatMap((row) => [Text({ key: "cloud-wait-" + row.id, dimColor: true, wrap: "wrap", children: ["☁ " + cloudWaitText(row)] }), ...inquire("queued", row.id)]) : []),
       ])
     }
     const clouds = live.clouds
@@ -3148,7 +3163,7 @@ export function register(on) {
         // 큐를 쓰는 저장소에서 루프 로그를 읽지 못했을 때만 한 번 알린다. PR 줄마다 「모름」 을 쓰지 않는다
         ...(live.queue && live.queue.enabled && live.errors.queue ? [dim("qe", "머지 대기 이유를 읽지 못했어요: " + live.errors.queue)] : []),
         ...(!live.queue && live.errors.queue ? [dim("qe", "머지 대기 이유와 독립 검증 기록을 읽지 못했어요: " + live.errors.queue)] : []),
-        ...(folded.has("live-prs:rest") ? pulls.rows.map(prFull) : pulls.rows.map((pr) => prShort(pr, "pr-" + pr.number))),
+        ...pulls.rows.flatMap((pr) => [folded.has("live-prs:rest") ? prFull(pr) : prShort(pr, "pr-" + pr.number), ...inquire("pr", pr.url)]),
         foldButton({ id: "live-prs" }, "rest", pulls.hidden > 0 ? "나머지 PR " + pulls.hidden + "개" + (counts.length ? " (" + counts.join(" · ") + ")" : "") : "자세히"),
       ]
     }
@@ -3239,7 +3254,7 @@ export function register(on) {
         if (index && !folded.has("blocked:rest")) break
         const key = "blocked-" + index
         const label = Text({ key, color: "yellow", bold: true, underline: Boolean(row.url), wrap: "wrap", children: [row.text] })
-        rows.splice(index ? rows.length : 1, 0, row.url ? Link({ key, href: row.url, children: [label] }) : label)
+        rows.splice(index ? rows.length : 1, 0, row.url ? Link({ key, href: row.url, children: [label] }) : label, ...inquire("warning", row.url))
       }
       const actions = [...liveGaps, ...prGaps].filter((row) => row.action).map((row) => dim("action-" + row.action.kind, "열린 PR · " + row.action.label))
       const parts = [...approvalView(), ...askView(), ...actions, ...(rows.length ? [Box({ key: "look-rows", flexDirection: "column", children: rows })] : [])]
@@ -3338,6 +3353,7 @@ export function register(on) {
                   }),
                 ],
               }),
+              dim("session-only-" + row.id, sessionOnly),
               ...(open
                 ? scheduleDetail(row).map((line, i) => Text({ key: "schedule-" + row.id + "-" + i, dimColor: true, wrap: "wrap", children: [line] }))
                 : detail

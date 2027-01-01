@@ -156,3 +156,60 @@ export function newerInquiryReply(current: InquiryReceipt, next: InquiryReceipt)
     next.version > current.version
   )
 }
+
+export type InquiryRow = {
+  context?: string
+  token?: string
+  action?: "ask" | "retry" | "check"
+  text?: string
+  receipt?: InquiryReceipt
+}
+export type Inquiries = Record<string, InquiryRow>
+export const inquiryKey = (...parts: unknown[]) => JSON.stringify(parts)
+export const sessionOnly = "이 예약은 세션 안에서만 확인할 수 있습니다."
+export const unavailableInquiry = "원본이나 담당 메인을 확인할 수 없습니다."
+export const changedInquiry = "대상이나 담당 메인이 바뀌었습니다. 새로고침 후 다시 확인해 주세요."
+
+// 이력의 상태에 따라 버튼을 하나만 제공한다. 일반 입력과 승인 상태는 공유하지 않는다.
+export function inquiryControl(row: InquiryRow | undefined, busy = false, failure = "") {
+  if (busy) return { text: "접수를 확인하고 있습니다." }
+  const text = failure || row?.text || (!row ? unavailableInquiry : "")
+  if (!row?.token || !row.action) return { text }
+  const label = { ask: "확인 요청", retry: "다시 보내기", check: "수신 확인" }[row.action]
+  return { text, label: row.context ? row.context + " · " + label : label, input: { token: row.token } }
+}
+
+export function inquiryWindow() {
+  const last = new Map<string, InquiryRow>()
+  const pending = new Set<string>()
+  const errors = new Map<string, string>()
+  function control(key: string, row: InquiryRow | undefined) {
+    const old = last.get(key)
+    const a = old?.receipt,
+      b = row?.receipt
+    if (a && b && a.topic === b.topic && a.number === b.number && (a.version > b.version || (b.state === "closed" && a.state !== "closed" && !newerInquiryReply(a, b)))) row = old
+    if (old?.token !== row?.token || row?.receipt) errors.delete(key)
+    if (row) last.set(key, row)
+    else last.delete(key)
+    return inquiryControl(row, pending.has(key), errors.get(key))
+  }
+  async function send(key: string, input: { token: string }, submit: (input: { token: string }) => Promise<boolean>, refresh: () => Promise<void>, draw: () => void) {
+    if (pending.has(key) || last.get(key)?.token !== input.token) return
+    pending.add(key)
+    errors.delete(key)
+    draw()
+    try {
+      if (!(await submit(input))) errors.set(key, changedInquiry)
+    } catch {
+      errors.set(key, "접수 여부를 확인하지 못했습니다. 내역을 다시 확인해 주세요.")
+    } finally {
+      try {
+        await refresh()
+      } finally {
+        pending.delete(key)
+        draw()
+      }
+    }
+  }
+  return { control, send }
+}

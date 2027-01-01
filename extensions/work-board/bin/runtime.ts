@@ -1,4 +1,5 @@
 // 시작 폴더에 고정된 창 전용 명령. 승인 기록을 쓰는 경로는 approvals.ts press 하나다.
+import { inquiryList, submitInquiry } from "../../../skills/orch/scripts/lib/board-queries/runtime-inquiry.ts"
 import { randomUUID } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { basename } from "node:path"
@@ -11,9 +12,13 @@ import { originOf } from "../../../skills/orch/scripts/lib/coordinator/panel-rep
 import { mainCheckout } from "../../../skills/orch/scripts/lib/git.ts"
 import type { Reply, Submission } from "../../../modules/work-board/selection.ts"
 
-type Command = { verb: "read"; run: string } | { verb: "reply"; input: Reply } | { verb: "send" | "open"; input: Submission; agent?: "codex" | "claude" }
+type Command =
+  | { verb: "inquiry"; input: { token: string } }
+  | { verb: "read"; run: string; network?: boolean }
+  | { verb: "reply"; input: Reply }
+  | { verb: "send" | "open"; input: Submission; agent?: "codex" | "claude" }
 
-export async function paneCommand(root: string, command: Command, inspect = runtimeSource) {
+export async function paneCommand(root: string, command: Command, inspect = runtimeSource, selection: string = randomUUID()) {
   const repos = runtimeRepos(async () => inspect(), root)
   const requests = runtimeRequests(repos, undefined, inspect)
   const replies = runtimeReplies(repos, inspect)
@@ -34,6 +39,8 @@ export async function paneCommand(root: string, command: Command, inspect = runt
     return {
       ok: true,
       choice: { ...choice, label: basename(root) },
+      selection,
+      inquiries: inquiryList({ root, selection, localOnly: command.network !== true }, inspect),
       history: history.data,
       answers: answers.data,
       questions: questions.data.filter((q) => q.card.origin === origin),
@@ -41,6 +48,8 @@ export async function paneCommand(root: string, command: Command, inspect = runt
     } as const
   }
   if ((await checkSelfWorker()).worker !== false) return { ok: false, kind: "denied" } as const
+  if (command.verb === "inquiry")
+    return Object.keys(command).length === 2 && submitInquiry({ root, selection }, command.input, inspect) ? ({ ok: true } as const) : ({ ok: false, kind: "changed" } as const)
   if (command.verb === "reply") return replies.send(command.input)
   if (command.verb !== "send" && command.verb !== "open") return { ok: false, kind: "invalid" } as const
   // 새 프로세스에서 같은 전송 번호로 동의 대기를 복원한다. 메인이 바뀌었으면 send가 거절한다.
@@ -52,7 +61,7 @@ export async function paneCommand(root: string, command: Command, inspect = runt
 if (import.meta.main) {
   try {
     const root = realpathSync(mainCheckout(process.cwd()))
-    const result = await paneCommand(root, JSON.parse(process.argv[2]))
+    const result = await paneCommand(root, JSON.parse(process.argv.at(-1)!), runtimeSource, process.argv.length === 4 ? process.argv[2] : undefined)
     process.stdout.write(JSON.stringify(result))
   } catch {
     process.stdout.write(JSON.stringify({ ok: false, kind: "unavailable" }))

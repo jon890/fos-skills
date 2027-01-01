@@ -1,3 +1,4 @@
+import { inquiryWindow } from "../../../modules/work-board/view/inquiry.ts"
 import type { paneCommand } from "../bin/runtime.ts"
 import type { Reply, Submission } from "../../../modules/work-board/selection.ts"
 
@@ -15,6 +16,7 @@ const reasons = {
 
 // 창을 닫으면 이 객체를 버린다. 명령 응답을 잃어도 같은 입력은 같은 번호로만 재시도한다.
 export function runtimePane(call, invalidate, toast) {
+  let inquiries = inquiryWindow()
   let data: Snapshot | undefined
   let pending: Submission | undefined
   let consent: "consent" | "agent" | undefined
@@ -30,17 +32,26 @@ export function runtimePane(call, invalidate, toast) {
   const replies = new Map<string, Reply | string>()
   const slot = (card) => JSON.stringify([card.origin, card.id, card.version])
   const reason = (kind) => reasons[kind] || "처리 결과를 확인하지 못했어요"
-  async function refresh(current: string) {
+  let networkPending = false
+  async function refresh(current: string, network = false) {
+    networkPending ||= network
     if (closed || busy || suspended) return
     run = current
     const id = ++generation
-    const result = await call({ verb: "read", run }).catch(() => null)
+    const readingPrs = networkPending
+    const result = await call({ verb: "read", run, ...(readingPrs ? { network: true } : {}) }, data?.selection || undefined).catch(() => null)
     if (id !== generation || closed) return
     if (!result?.ok) {
       error = reason(result?.kind)
       consent = undefined
     } else {
       const next: Snapshot = result
+      networkPending = false
+      if (!readingPrs && data?.selection && next.selection === data.selection && data.choice.version === next.choice.version) {
+        for (const [key, row] of Object.entries(data.inquiries ?? {})) {
+          if (["pr", "warning"].includes(JSON.parse(key)[0])) next.inquiries[key] = row
+        }
+      }
       if (data && data.choice.key !== next.choice.key) {
         error = "저장소가 바뀌었어요. 창을 다시 열어 주세요"
         invalidate()
@@ -189,12 +200,38 @@ export function runtimePane(call, invalidate, toast) {
       }
       return lines
     }
-    return { request, answer }
+    function inquiry(name: string) {
+      if (!snapshot?.inquiries) return []
+      const { text, label, input } = inquiries.control(name, snapshot.inquiries[name])
+      const key = "inquiry-" + name
+      const lines = text ? [line(key + "-status", text)] : []
+      if (label && input)
+        lines.push(
+          Button({
+            key,
+            label,
+            onPress: (event) => {
+              if (!active(event)) return
+              return inquiries.send(
+                name,
+                input,
+                async (input) => (await call({ verb: "inquiry", input }, snapshot.selection))?.ok === true,
+                () => refresh(run, input.token.startsWith("pr_")),
+                invalidate,
+              )
+            },
+          }),
+        )
+      return lines
+    }
+    return { request, answer, inquiry }
   }
   return {
     refresh,
     suspend: () => {
       suspended = true
+      inquiries = inquiryWindow()
+      if (data) data = { ...data, selection: "" }
       generation++
       error = "터미널 확인 중이에요"
     },

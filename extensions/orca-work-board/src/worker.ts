@@ -12,6 +12,7 @@ export default function activate(orca: OrcaWorkerApi) {
     () => orca.host.call("workspace.readContext"),
     () => orca.host.call("workspace.list"),
     () => {
+      runtime?.dispose()
       runtime = undefined
       orca.panels.post("board.workspace", null)
     },
@@ -42,6 +43,11 @@ export default function activate(orca: OrcaWorkerApi) {
     const selected = await session(panel, generation)
     return selected ? selected.runtime.press(panel.id, proof) : { ok: false }
   })
+  orca.panels.handle("board.inquiry", async (input, { panel }) => {
+    const { generation, ...token } = input ?? {}
+    const selected = await session(panel, generation)
+    return selected ? selected.runtime.inquire(panel.id, token) : false
+  })
   orca.panels.handle("board.action", async (input, { panel }) => {
     const { generation, ...command } = input ?? {}
     const selected = await session(panel, generation)
@@ -56,7 +62,8 @@ export default function activate(orca: OrcaWorkerApi) {
       changed = true
     })
     if (!selected || signal.aborted) return first && changed && !signal.aborted ? ({ ok: false, kind: "changed" } as const) : denied
-    const result = await selected.runtime.read(query, signal, selected.space.root)
+    if (first) selected.runtime.clear(panel.id)
+    const result = await selected.runtime.read(query, signal, selected.space.root, panel.id)
     if (signal.aborted || !(await selected.current())) return denied
     return result.ok ? { ...result, generation: selected.space.generation } : result
   })

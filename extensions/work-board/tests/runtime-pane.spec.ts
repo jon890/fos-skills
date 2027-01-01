@@ -383,3 +383,43 @@ for (const rejected of [true, false])
     await pane.flush()
     assert.deepEqual(calls[1], rejected ? { key: "repo", version: "v2", card, id: "b", attempt: "c", body: "모레" } : calls[0])
   })
+
+for (const status of ["doing", "wait"])
+  test(`${status === "doing" ? "진행" : "대기"} 카드에서 두 번 눌러도 한 번만 문의하고 같은 카드에서 답을 읽는다`, async () => {
+    const item = { id: "one", status, title: "상품 확인", createdAt: "2027-01-01T00:00:00Z", details: ["1. 배포 대기"] }
+    const key = JSON.stringify(["item", item.id, item.createdAt, item.title])
+    const token = "item_" + "a".repeat(64)
+    const sent: unknown[] = []
+    const live = liveRun({})
+    const pane = await paneHarness({
+      visible: true,
+      files: { "/repo/board.json": JSON.stringify({ items: [item] }) },
+      schedules: [{ id: "alarm", cron: "* * * * *", prompt: "알람", next: Date.parse("2026-11-20T02:00:00Z"), expires: null }],
+      run: (args) => {
+        if (!args.some((a) => a.endsWith("/runtime.ts"))) return live(args)
+        const command = JSON.parse(args.at(-1)!)
+        if (command.verb === "read")
+          return { stdout: JSON.stringify({ ...snapshot(), selection: "window", inquiries: { [key]: sent.length ? { text: "R1 · 답변 · 검사 중" } : { action: "ask", token } } }) }
+        sent.push(command)
+        return { stdout: '{"ok":true}' }
+      },
+    })
+    await pane.start()
+    await pane.open()
+    let tree = await pane.render()
+    assert.match(textOf(tree), /이 예약은 세션 안에서만/)
+    assert.equal(sent.length, 0)
+    if (status === "wait") {
+      byKey(tree, "wait-open")!.props.onPress()
+      tree = await pane.render()
+    }
+    const press = byKey(tree, "inquiry-" + key)!.props.onPress
+    press({ origin: { kind: "plugin" } })
+    assert.equal(sent.length, 0)
+    await Promise.all([press(person), press(person)])
+    await pane.flush()
+    assert.deepEqual(sent, [{ verb: "inquiry", input: { token } }])
+    assert.match(textOf(byKey(await pane.render(), "item-one")), /R1 · 답변 · 검사 중/)
+    assert.deepEqual(pane.state.filled, [])
+    await pane.close()
+  })

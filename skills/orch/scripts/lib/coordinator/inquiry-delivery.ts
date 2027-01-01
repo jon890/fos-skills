@@ -12,6 +12,7 @@ export type InquiryInput = {
   fromRoot: string
   root: string
   // 캐시 없이 원본과 양쪽 권한·등록·메인을 다시 읽는다. 확인 실패는 null이다.
+  access?: () => boolean
   resolve: () => Target | null
 }
 
@@ -26,7 +27,7 @@ export function inquiryRoot(root: string) {
 
 export const isInquiry = (record: Pick<RequestRecord, "delivery_id">) => /^panel-check-[a-f0-9]{64}-(0|[1-9]\d*)$/.test(record.delivery_id ?? "")
 
-function prefix(ticket: InquiryTicket) {
+export function prefix(ticket: Pick<InquiryTicket, "topic">) {
   return "panel-check-" + digest(ticket.topic) + "-"
 }
 
@@ -44,7 +45,7 @@ function resolve(q: InquiryInput) {
   return now
 }
 
-function receipt(q: InquiryInput, record: RequestRecord): InquiryReceipt {
+export function receipt(q: Pick<InquiryInput, "root" | "fromRoot"> & { ticket: Pick<InquiryTicket, "topic"> }, record: RequestRecord): InquiryReceipt {
   const tail = record.delivery_id?.slice(prefix(q.ticket).length)
   if (
     !record.delivery_id?.startsWith(prefix(q.ticket)) ||

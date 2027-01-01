@@ -36,6 +36,7 @@ export type Row = {
   ended?: boolean
   stepIndex?: number
   prIndex?: number
+  inquiries?: string[]
   workerIndex?: number
   toggle?: string
   mark?: string

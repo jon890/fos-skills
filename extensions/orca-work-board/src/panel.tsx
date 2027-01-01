@@ -2,12 +2,14 @@ import { atom, read, set, Stack, Row, Link, Code, Text, Heading, Button, Textare
 import { boardWindow, type Choice, type Question, type SelectionError } from "../../../modules/work-board/selection.ts"
 import type { ApprovalView, Decision, Proof, Action, Outcome, BoardView, Results, Line, Ref } from "../../../modules/work-board/panel.ts"
 
+import { inquiryWindow, inquiryKey } from "../../../modules/work-board/view/inquiry.ts"
 import { createMotion } from "../../../modules/work-board/view/activity-frame.ts"
 import { cardSections, pullSection, pullCounts, progressTotals } from "../../../modules/work-board/view/sections.ts"
 import { scheduleDays, visibleSchedules, sortSchedules, scheduleParts, scheduleDetail, scheduleSoon } from "../../../modules/work-board/view/schedules.ts"
 import { boardCards, lookupWindow, lookupCounts, type LookupRow, progressBar } from "../../../modules/work-board/view/index.ts"
 import { approvalLines, comparisonText, reportRows, summary } from "../../../modules/work-board/view/report.ts"
 declare const BOARD_VERSION: string
+let inquiries = inquiryWindow()
 let workspace: string | null = null
 let panes = new Map<string, Set<string>>()
 let reportNotice = ""
@@ -477,6 +479,7 @@ export function setup(ctx: PanelContext) {
   let version = ""
   const successes = new Map<string, string>()
   const resetReadings = () => {
+    inquiries = inquiryWindow()
     successes.clear()
     lookups = lookupWindow()
   }
@@ -713,6 +716,39 @@ async function showReport(row: Line) {
   set(state, { ...after })
 }
 
+function inquiry(view: Rendered, key: string) {
+  if (!view.inquiries || view.saved) return null
+  const current = inquiries
+  const { text, label, input } = current.control(key, view.inquiries[key])
+  return (
+    <Stack key={key} gap="xs">
+      {text ? <Text>{text}</Text> : null}
+      {input && label ? (
+        <Button
+          variant="ghost"
+          disabled={!!read(state).loading}
+          onPress={() => {
+            if (read(state).view !== view || read(state).loading || current !== inquiries) return
+            return current.send(
+              key,
+              input,
+              (input) => plugin.request("board.inquiry", { ...input, generation: workspace }),
+              async () => {
+                if (current === inquiries) await refresh()
+              },
+              () => {
+                if (current === inquiries) set(state, { ...read(state) })
+              },
+            )
+          }}
+        >
+          {label}
+        </Button>
+      ) : null}
+    </Stack>
+  )
+}
+
 function line(row: Line, index: number) {
   const { view, selected } = read(state)
   const preview = row.approval?.preview
@@ -727,6 +763,8 @@ function line(row: Line, index: number) {
         {more ? <Link onPress={() => showReport(row)}>상세 보고서 보기</Link> : null}
         {row.approval && view && selected ? approvals.form(selected, row.approval, view.results) : null}
         {row.card && view && selected ? controls.form(selected, view.results, row.card) : null}
+        {view && row.inquiry ? inquiry(view, row.inquiry) : null}
+        {view && row.blocked && row.url ? inquiry(view, inquiryKey("warning", row.url)) : null}
         {row.retry && view && selected ? controls.sync(selected, view.results, row.retry) : null}
       </Stack>
     </Card>
@@ -772,6 +810,7 @@ function content(view: Rendered, selected: Choice) {
             {c.places.item === "bar" ? badge() : null}
             {c.answering ? <Text tone="accent">답 기다림</Text> : null}
           </Row>
+          {c.status !== "done" ? inquiry(view, inquiryKey("item", c.id)) : null}
           {c.currentLine ? <Text weight="semibold">{c.currentLine}</Text> : null}
           {c.status !== "doing" && c.summary ? <Text weight="semibold">{c.status === "decide" ? summary(c.summary) : c.summary}</Text> : null}
           {c.rows.map((r, i) =>
@@ -788,6 +827,8 @@ function content(view: Rendered, selected: Choice) {
                       {r.body ?? r.text}
                     </Text>
                   )}
+                  {r.workerIndex !== undefined && !r.ended ? inquiry(view, inquiryKey("worker", c.id, r.workerIndex)) : null}
+                  {r.inquiries?.map((key) => inquiry(view, key))}
                   {c.places.rows[i]?.working ? badge() : null}
                   {c.places.rows[i]?.answering ? <Text muted>답 기다림</Text> : null}
                 </Stack>
@@ -918,9 +959,10 @@ function content(view: Rendered, selected: Choice) {
       {missing("workers")}
       {sections.wait.count ? button("wait", cards.visible.wait ? "대기 접기" : "대기 보기") : null}
       {sections.wait.causes.map((cause, i) => (
-        <Text key={String(i)} weight="semibold">
-          {cause}
-        </Text>
+        <Stack key={String(i)} gap="xs">
+          <Text weight="semibold">{cause}</Text>
+          {inquiry(view, inquiryKey("wait", i))}
+        </Stack>
       ))}
       {sections.wait.rows.map(card)}
       {sections.decide.count ? button("decide", cards.visible.decide ? "결정 접기" : "결정 보기") : null}
@@ -935,6 +977,7 @@ function content(view: Rendered, selected: Choice) {
         ? loose.map((r, i) => (
             <Row key={String(i)} gap="xs" wrap>
               <Text tone="warning">{r.name}</Text>
+              {inquiry(view, inquiryKey("loose", i))}
               {r.working ? badge() : null}
               {r.answering ? <Text>답 기다림</Text> : null}
             </Row>
@@ -964,6 +1007,7 @@ function content(view: Rendered, selected: Choice) {
               <Stack gap="xs">
                 <Badge tone={p.tone}>{p.label}</Badge>
                 {p.url ? <Link href={p.url}>{p.title}</Link> : <Text>{p.title}</Text>}
+                {inquiry(view, inquiryKey("pr", p.url))}
                 {p.author ? <Text muted>{"@" + p.author}</Text> : null}
                 {open.has("prs") ? <Text>{p.detail}</Text> : null}
               </Stack>
@@ -985,6 +1029,7 @@ function content(view: Rendered, selected: Choice) {
               <Stack key={key} gap="xs">
                 <Text tone={scheduleSoon(row, now) ? "warning" : "accent"}>{[parts.time, parts.left, parts.repeat].filter(Boolean).join(" · ")}</Text>
                 {button(key, parts.title)}
+                {inquiry(view, inquiryKey("schedule", row.id))}
                 {parts.detail ? <Text>{parts.detail}</Text> : null}
                 {open.has(key) ? <Text>{scheduleDetail(row).join("\n")}</Text> : null}
               </Stack>

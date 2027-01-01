@@ -1,3 +1,8 @@
+import { inquiryKey, type Inquiries } from "../../../../../modules/work-board/view/inquiry.ts"
+import { unmappedWorkers, workerRowsFor } from "../../../../../modules/work-board/workers.ts"
+import { waitCauses, waitCauseGroups } from "../../../../../modules/work-board/wait-reasons.ts"
+import { rowViews } from "../../../../../modules/work-board/pr-rows.ts"
+import { inquiryList, submitInquiry, scheduledWork } from "./runtime-inquiry.ts"
 import { cloudCounts } from "../../../../../modules/work-board/view/sections.ts"
 import { checkSummary, mergeLine, verificationOf, CLOUD_STATES, PROBLEMS, stuckProblems } from "../../../../../modules/work-board/pulls.ts"
 import { createHash } from "node:crypto"
@@ -18,7 +23,7 @@ import { Denied } from "../../dashboard/board-data/plan.ts"
 import { outside, withOutside } from "../github/outside.ts"
 import { pulls } from "../../dashboard/board-data/prs.ts"
 import { git, mainCheckout } from "../git.ts"
-import { run, withRunCwd, withRunDeadline, withRun, runProcess, type Runner } from "../proc.ts"
+import { withRunCwd, withRunDeadline, withRun, runProcess, type Runner } from "../proc.ts"
 import { replyHistory } from "../coordinator/panel-replies.ts"
 import { readBoardMergeQueue } from "./board-merge-queue.ts"
 import { readBoardVerifications } from "./board-verifications.ts"
@@ -118,35 +123,7 @@ function results(target: Target): Results {
   return { history: lines, sources, sync, requests: requests.map((row) => row.id), replies }
 }
 
-type PanelTarget = Target & { owner?: string; workspaceId?: string | null }
-
-function scheduledWork(target: PanelTarget, now: number): BoardView["schedules"] {
-  const { workspaceId } = target
-  if (!workspaceId) return
-  const result = run(["orca", "automations", "list", "--json"], { cwd: target.root, timeoutMs: 3000 })
-  if (result.code !== 0 || result.timedOut) throw new Error("예약 조회 실패")
-  const reply = JSON.parse(result.stdout)
-  if (!reply.ok || !Array.isArray(reply.result?.automations)) throw new Error("예약 목록 확인 실패")
-  const show = display(target, [workspaceId])
-  const rows: NonNullable<BoardView["schedules"]> = []
-  for (const row of reply.result.automations) {
-    if (row?.enabled !== true || row.executionTargetType !== "local" || row.workspaceMode !== "existing" || row.workspaceId !== workspaceId) continue
-    if (typeof row.id !== "string" || !row.id || !Number.isFinite(row.nextRunAt) || row.nextRunAt <= now || typeof row.prompt !== "string" || typeof row.rrule !== "string" || !row.rrule) continue
-    rows.push({
-      id: createHash("sha256").update(row.id).digest("hex"),
-      source: "orca",
-      cron: row.rrule,
-      schedule: row.rrule,
-      prompt: show(row.prompt),
-      next: row.nextRunAt,
-      recurring: true,
-      offset: 0,
-      expires: null,
-      timezone: show(row.timezone),
-    })
-  }
-  return rows
-}
+type PanelTarget = Target & { selection?: string; owner?: string; workspaceId?: string | null }
 
 export async function panelView(target: PanelTarget, now = Date.now(), provided?: ReturnType<typeof readBoardMergeQueue>): Promise<BoardView> {
   const { root } = target
@@ -354,7 +331,48 @@ export async function panelView(target: PanelTarget, now = Date.now(), provided?
     for (const r of sessions) card.parts.push({ group: "cloud", kind: "meta", depth: 1, text: [r.title, r.detail].join(" · "), url: r.url })
   }
   const schedules = target.workspaceId ? (read("예약", () => scheduledWork(target, now)) ?? undefined) : undefined
+  // 패널에는 서버 내부 경로와 배정 번호를 넘기지 않는다.
+  const inquiries: Inquiries = {}
+  if (target.selection) {
+    const rows = inquiryList({ root, selection: target.selection, workspaceId: target.workspaceId }, runtimeSource, {
+      source,
+      active: observed.active,
+      cloud,
+      schedules,
+      prs: repository ? { open, repo: repository } : null,
+    })
+    function expose(key: string, alias = key) {
+      if (rows[key]) inquiries[alias] = rows[key]
+      return alias
+    }
+    const independent = unmappedWorkers(source.items, observed.active)
+    independent.forEach((w, i) => expose(inquiryKey("loose", w.id), inquiryKey("loose", i)))
+    for (const [index, item] of source.items.entries()) {
+      const id = projected[index].id
+      expose(inquiryKey("item", item.id, item.createdAt, item.title), inquiryKey("item", id))
+      workerRowsFor(item, observed.active).forEach((w, i) => expose(w.dispatch ? inquiryKey("worker", w.dispatch) : inquiryKey("loose", w.live?.id), inquiryKey("worker", id, i)))
+      const planned = rowViews(item)
+      for (const part of projected[index].parts) {
+        if (part.prIndex === undefined || part.ended) continue
+        const entry = planned[part.prIndex]
+        if (entry?.kind !== "row") continue
+        const row = entry.row
+        part.inquiries = row.prs.flatMap((pr, j) => (pr.merged ? [] : [expose(inquiryKey("linked", item.id, row.id, pr.number, pr.repo || root), inquiryKey("linked", id, part.prIndex, j))]))
+      }
+    }
+    waitCauseGroups(waitCauses(source.items), root).forEach(({ cause }, i) => expose(inquiryKey("wait", cause.repo || root, cause.pr, cause.text), inquiryKey("wait", i)))
+    for (const pr of listed) {
+      expose(inquiryKey("pr", pr.url))
+      expose(inquiryKey("warning", pr.url))
+    }
+    cloudRows.forEach((line, i) => {
+      const session = cloud.sessions[i]
+      line.inquiry = expose(session ? inquiryKey("session", session.id) : inquiryKey("queued", cloud.waits[i - cloud.sessions.length].id), inquiryKey("cloud", i))
+    })
+    for (const row of schedules ?? []) expose(inquiryKey("schedule", row.id))
+  }
   return {
+    ...(target.selection ? { inquiries } : {}),
     gaps,
     schedules,
     loose,
@@ -489,4 +507,22 @@ if (parentPort && workerData?.action) {
 if (parentPort && (!workerData || workerData.registration)) parentPort.postMessage(runtimeSource(undefined, workerData?.hint))
 if (parentPort && workerData?.panel) {
   parentPort.postMessage(await withRun(panelRunner(runProcess), () => panelResponse(workerData.target, workerData.part)))
+}
+
+if (parentPort && workerData?.inquiry) {
+  const { scope, inquiry } = workerData
+  try {
+    parentPort.postMessage(
+      await withRun(panelRunner(runProcess), () =>
+        withRunCwd(scope.root, () =>
+          withGitExec(
+            (args, opts) => git(opts.cwd ?? scope.root, args),
+            () => submitInquiry(scope, inquiry),
+          ),
+        ),
+      ),
+    )
+  } catch {
+    parentPort.postMessage(false)
+  }
 }
