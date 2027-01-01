@@ -133,7 +133,7 @@ function check(proof: WriteProof, runtime: Pick<WriteRuntime, "repo" | "cwd">, r
   }
   if (["update", "push", "branch", "create", "delete"].includes(req.kind) || number === undefined) {
     const result = proof.branch(cwd, { head, base: repo, number })
-    if (req.kind === "create") requireKnown(!result, "이미 열린 PR이 있다")
+    if (req.kind === "create") requireKnown(result?.status !== "꺼짐", "이미 열린 PR이 있다")
   }
   if (number === undefined) {
     requireKnown(["push", "branch", "create", "delete", "cancel"].includes(req.kind))

@@ -748,3 +748,28 @@ test("같은 계정 권한으로도 조회하는 사람이 바뀌면 편집하�
   assert.throws(() => run(() => github().pulls.edit(repo, 1, { body: "수정" }, { cwd: w.repo })), WriteHeld)
   assert.equal(w.calls("pulls.edit").length, 0)
 })
+
+test("새 브랜치의 비공개 조회 범위를 확인하지 못하면 열린 PR이 있다고 단정하지 않는다", (t) => {
+  const { w } = world(t)
+  w.github.state.rest["repos/" + repo.slug] = { permissions: { push: true }, node_id: "root", full_name: repo.slug }
+  const read = w.github.state.protection!
+  w.github.state.protection = (r, q) => {
+    if (q.kind === "source") return { ...(read(r, q) as object), private: true, visibility: "private" }
+    if (q.kind === "forks") return { data: { viewer, repository: { ...access, id: "root", nameWithOwner: repo.slug, forks: page([]) } } }
+    return read(r, q)
+  }
+  let sent = false
+  const create = () =>
+    withGitHub(w.github, () =>
+      guarded(
+        { kind: "create", cwd: w.repo, repo, branch: "new" },
+        () => (sent = true),
+        () => "completed",
+      ),
+    )
+  assert.throws(create, /확인 불가.*전체 포크/)
+  assert.equal(sent, false)
+  w.github.state.protection = read
+  create()
+  assert.equal(sent, true)
+})
