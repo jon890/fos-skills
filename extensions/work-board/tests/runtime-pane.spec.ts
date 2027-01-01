@@ -433,28 +433,42 @@ for (const status of ["doing", "wait"])
     await pane.close()
   })
 
-test("마지막 열린 PR이 닫히면 같은 버전의 답을 사라진 PR 대신 문의 번호로 표시한다", async () => {
-  const url = "https://github.com/example/first/pull/7"
-  const prs = [{ url, number: 7, title: "상품", mergeStateStatus: "CLEAN", statusCheckRollup: [] }]
-  const live = liveRun({ prs })
-  const row = { text: "R1 · 답변 · 처리했습니다", receipt: { topic: "pr", number: 1, version: 3, state: "closed", previous: 0, toRun: "m" } }
-  const pane = await paneHarness({
-    visible: true,
-    files: { "/repo/board.json": '{"items":[]}' },
-    run: (args) => {
-      if (!args.some((a) => a.endsWith("/runtime.ts"))) return live(args)
-      const command = JSON.parse(args.at(-1)!)
-      const key = command.network && prs.length ? ["pr", url] : ["receipt", "pr", 1]
-      return { stdout: JSON.stringify({ ...snapshot(), selection: "window", inquiries: { [JSON.stringify(key)]: row } }) }
-    },
+for (const recover of [false, true])
+  test(recover ? "PR 조회 실패 뒤 처음 받은 빈 목록에서도 마지막 답을 복원한다" : "마지막 열린 PR이 닫히면 같은 버전의 답을 사라진 PR 대신 문의 번호로 표시한다", async () => {
+    const url = "https://github.com/example/first/pull/7"
+    const prs = [{ url, number: 7, title: "상품", mergeStateStatus: "CLEAN", statusCheckRollup: [] }]
+    const live = liveRun({ prs })
+    let offline = false
+    let reads = 0
+    const row = { text: "R1 · 답변 · 처리했습니다", receipt: { topic: "pr", number: 1, version: 3, state: "closed", previous: 0, toRun: "m" } }
+    const pane = await paneHarness({
+      visible: true,
+      files: { "/repo/board.json": '{"items":[]}' },
+      run: (args) => {
+        if (args.at(-1) === "prs" && offline) return { exitCode: 1, stderr: "timeout" }
+        if (!args.some((a) => a.endsWith("/runtime.ts"))) return live(args)
+        const command = JSON.parse(args.at(-1)!)
+        if (command.network) reads++
+        const key = command.network && prs.length ? ["pr", url] : ["receipt", "pr", 1]
+        return { stdout: JSON.stringify({ ...snapshot(), selection: "window", inquiries: { [JSON.stringify(key)]: row } }) }
+      },
+    })
+    await pane.start()
+    await pane.open()
+    assert.match(textOf(await pane.render()), /처리했습니다/)
+    const before = reads
+    if (recover) {
+      offline = true
+      pane.state.at += 300000
+      await pane.tick(5000)
+      offline = false
+      await pane.typed()
+    }
+    prs.pop()
+    pane.state.at += 300000
+    await pane.tick(5000)
+    await pane.tick(60000)
+    assert.ok(reads > before)
+    assert.match(textOf(await pane.render()), /처리했습니다/)
+    await pane.close()
   })
-  await pane.start()
-  await pane.open()
-  assert.match(textOf(await pane.render()), /처리했습니다/)
-  prs.pop()
-  pane.state.at += 300000
-  await pane.tick(5000)
-  await pane.tick(60000)
-  assert.match(textOf(await pane.render()), /처리했습니다/)
-  await pane.close()
-})

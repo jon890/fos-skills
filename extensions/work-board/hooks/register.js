@@ -1451,7 +1451,7 @@ async function loadGithub($) {
     // 새 커밋이나 새 PR 의 검증 판정을 다음 주기까지 모른 채 두지 않게, 목록과 함께 다시 읽어 한 번에 바꾼다
     const { queue, error } = await readQueue($, prs)
     if (selectedRoot !== rootDir) return
-    const refreshInquiries = prs.length || live.prs?.length
+    const refreshInquiries = prs.length || live.prs?.length || live.errors.prs
     live.prs = prs
     if (refreshInquiries) void inputs?.refresh(live.runId, true)
     live.queue = queue
