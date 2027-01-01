@@ -110,9 +110,9 @@ const publicationUrl = "https://git.example.com/owner/repo/actions/runs/12/job/3
 
 function publication(output = "리뷰를 게시했다: https://git.example.com/owner/repo/pull/1#pullrequestreview-123") {
   const name = "claude-review"
-  const job = { name, head_sha: HEAD, conclusion: "success", status: "completed" }
+  const job = { name, head_sha: HEAD, conclusion: "success", status: "completed", run_attempt: 1 }
   return {
-    _runs: { "12": { path: ".github/workflows/claude-review.yml", head_sha: HEAD, event: "pull_request" } },
+    _runs: { "12": { ...job, path: ".github/workflows/claude-review.yml", head_sha: HEAD, event: "pull_request" } },
     _jobs: { "33": { ...job, run_id: 12 } },
     _check_runs: { "33": { ...job, details_url: publicationUrl, app: { slug: "github-actions" }, output: { summary: null } } },
     _job_logs: {

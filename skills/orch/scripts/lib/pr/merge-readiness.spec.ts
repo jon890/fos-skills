@@ -1346,17 +1346,17 @@ test("성공한 Claude 게시 체크의 소진 경고는 같은 PR과 커밋의 
   const name = "claude-review"
   const detailsUrl = jobUrl(10, 20)
   const warning = `Claude 사용량 소진 · PR #7 · ${HEAD} · 대체 요청 미발송`
-  const judge = async (summary: string | null, reviewed = false, change: object = {}, log = "", manual = false) => {
+  const judge = async (summary: string | null, reviewed = false, change: object = {}, log = "", manual = false, attempt: number | null = 2, conclusion = "success") => {
     const rows = ["Tests", "claude-review-prepare", name].map((name) => ({ name, status: "COMPLETED", conclusion: "SUCCESS", detailsUrl }))
     const memory = github({ statusCheckRollup: rows })
     const run = { id: 20, name, head_sha: HEAD, status: "completed", conclusion: "success", details_url: detailsUrl, app: { slug: "github-actions" }, output: { summary }, ...change }
     memory.state.checkRuns["20"] = run
-    memory.state.jobs["20"] = { run_id: 10, name, head_sha: HEAD, conclusion: "success" }
-    memory.state.runs["10"] = { path: ".github/workflows/claude-review.yml", head_sha: HEAD, event: "pull_request" }
+    memory.state.jobs["20"] = { run_id: 10, run_attempt: attempt, name, head_sha: HEAD, conclusion: "success" }
+    memory.state.runs["10"] = { path: ".github/workflows/claude-review.yml", run_attempt: 2, status: "completed", conclusion, head_sha: HEAD, event: "pull_request" }
     if (manual) {
       const base = "b".repeat(40)
-      memory.state.runs["10"] = { path: ".github/workflows/claude-review.yml", head_sha: base, event: "workflow_dispatch" }
-      memory.state.jobs["20"] = { run_id: 10, name, head_sha: base, conclusion: "success" }
+      memory.state.runs["10"] = { path: ".github/workflows/claude-review.yml", run_attempt: 2, status: "completed", conclusion, head_sha: base, event: "workflow_dispatch" }
+      memory.state.jobs["20"] = { run_id: 10, run_attempt: attempt, name, head_sha: base, conclusion: "success" }
       memory.state.rest[`repos/o/r/commits/${HEAD}/check-runs?check_name=claude-review&filter=all&per_page=100`] = { total_count: 1, check_runs: [{ ...run, id: 21 }] }
     }
     memory.state.jobLogs["20"] = `##[group]Run node scripts/pr/claude-review.ts publish .claude-review/result
@@ -1374,6 +1374,11 @@ Post job cleanup.`
   assert.deepEqual(await judge(warning.replace("미발송", "기존 기록 확인")), ["review-blocked"])
   assert.deepEqual(await judge("Claude 리뷰를 마쳤다"), [])
   assert.deepEqual(await judge(null, false, {}, "리뷰를 게시했다: https://github.com/o/r/pull/7#pullrequestreview-123"), [])
+  const posted = "리뷰를 게시했다: https://github.com/o/r/pull/7#pullrequestreview-123"
+  assert.deepEqual(await judge("실행 로그를 본다", false, {}, posted, true, 1, "failure"), ["lookup"], "재실행 준비 실패 뒤 이전 성공이 남았다")
+  assert.deepEqual(await judge("실행 로그를 본다", false, {}, posted, true, 1), ["lookup"], "다른 시도에서 게시했다")
+  assert.deepEqual(await judge("실행 로그를 본다", false, {}, posted, true, null), ["lookup"], "게시 시도를 모른다")
+  assert.deepEqual(await judge("실행 로그를 본다", false, {}, posted, true, 2), [], "최신 시도에서 정상 게시했다")
   const marker = `orch-claude-review:v1 ${warning}`
   assert.deepEqual(await judge("Claude 리뷰를 마쳤다", false, {}, marker), ["review-blocked"])
   assert.deepEqual(await judge(null, true, {}, marker), [])

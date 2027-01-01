@@ -8,9 +8,9 @@ Claude 리뷰가 실패하면 메인 작업반장이 [머지 큐의 리뷰 절�
 
 ### 사용량 소진 때 확인할 기록
 
-`claude-review` 체크가 성공해도 게시 단계에 소진 경고가 있으면 같은 조건을 적용한다. 머지 큐는 현재 저장소의 GitHub Actions 앱이 발행한 체크와 `.github/workflows/claude-review.yml` 실행, 게시 작업을 대조한다. 게시 명령의 `PR_NUMBER`와 `REVIEW_HEAD`가 현재 PR과 전체 커밋 SHA에 맞아야 한다.
+`claude-review` 체크가 성공해도 게시 단계에 소진 경고가 있으면 같은 조건을 적용한다. 머지 큐는 현재 저장소의 GitHub Actions 앱이 발행한 체크와 `.github/workflows/claude-review.yml` 실행, 게시 작업을 대조한다. 최신 실행이 성공했고 게시 작업의 시도 번호가 최신 실행과 같아야 한다. 게시 명령의 `PR_NUMBER`와 `REVIEW_HEAD`가 현재 PR과 전체 커밋 SHA에 맞아야 한다.
 
-아래는 연동 저장소에 제안한 형식이다. 아직 합의하거나 실제 게시기에 적용하지 않았다. `node scripts/pr/claude-review.ts publish .claude-review/result` 단계가 아래 한 줄을 그대로 출력한다. 마지막 `미발송`은 `기존 기록 확인`으로 바꿀 수 있다. 체크의 `output.summary`에는 앞의 `orch-claude-review:v1 `을 뺀 문장을 쓸 수 있다. 단계 요약만 쓰면 체크 요약으로 전달되지 않는다.
+아래는 연동 저장소에 제안한 형식이다. 연동 저장소가 격리 검사에서 확인했고 아직 배포하지 않았다. `node scripts/pr/claude-review.ts publish .claude-review/result` 단계가 아래 한 줄을 그대로 출력한다. 마지막 `미발송`은 `기존 기록 확인`으로 바꿀 수 있다. 체크의 `output.summary`에는 앞의 `orch-claude-review:v1 `을 뺀 문장을 쓸 수 있다. 단계 요약만 쓰면 체크 요약으로 전달되지 않는다.
 
 ```text
 orch-claude-review:v1 Claude 사용량 소진 · PR #<번호> · <전체 SHA> · 대체 요청 미발송

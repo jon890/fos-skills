@@ -621,10 +621,20 @@ function claudeWarning(c: ReadContext): Fact<boolean> {
     if (!ids?.job || url !== `https://${host}/${slug}/actions/runs/${ids.run}/job/${ids.job}`) return unknown
     const workflow = github().checks.run({ host, slug }, ids.run, { cwd, cache: false })
     if (!workflow.ok || !isObject(workflow.value) || workflow.value.path !== ".github/workflows/claude-review.yml") return unknown
+    const attempt = workflow.value.run_attempt
+    if (workflow.value.status !== "completed" || workflow.value.conclusion !== "success" || typeof attempt !== "number" || !Number.isSafeInteger(attempt) || attempt < 1) return unknown
     const manual = workflow.value.event === "workflow_dispatch"
     if (!manual && (workflow.value.event !== "pull_request" || workflow.value.head_sha !== head)) return unknown
     const job = github().checks.job({ host, slug }, ids.job, { cwd, cache: false })
-    if (!job.ok || !isObject(job.value) || job.value.run_id !== ids.run || job.value.name !== "claude-review" || job.value.conclusion !== "success" || job.value.head_sha !== workflow.value.head_sha)
+    if (
+      !job.ok ||
+      !isObject(job.value) ||
+      job.value.run_id !== ids.run ||
+      job.value.run_attempt !== attempt ||
+      job.value.name !== "claude-review" ||
+      job.value.conclusion !== "success" ||
+      job.value.head_sha !== workflow.value.head_sha
+    )
       return unknown
     const run = publishedCheck(target, cwd, ids.job, url, manual)
     if (!isObject(run) || run.details_url !== url || run.name !== "claude-review" || run.head_sha !== head || run.status !== "completed" || run.conclusion !== "success") return unknown
