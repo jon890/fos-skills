@@ -630,3 +630,21 @@ test("연동 중 대체 요청은 보내지 않고 같은 표식이 있는 다�
     assert.equal(h.posts().length, 1)
   })
 })
+
+test("수동 요청은 대체 봇 영수증을 일반 봇 회차에 넣지 않는다", (t) => {
+  const repo = gitRepo(t)
+  const fake = withFake(t, repo)
+  writeReviewConfig(repo, {
+    trusted_bots: [
+      { ...BOT_SETTING, request_comment: "@codex review" },
+      { ...OTHER_SETTING, request_comment: "@other review" },
+    ],
+    max_rounds: 1,
+  })
+  fake.showPr(12, { headRefOid: C2, url: "https://github.test/o/r/pull/12" }).showReviews(12, pullRequest(C2, data({ comments: [comment(C1, 1)] })))
+  speak(t)
+  const code = withReviewSource({ trust, read: () => evidence() }, () => fake.run(() => main(["12", "--repo", repo])))
+  assert.equal(code, 0)
+  assert.equal(fake.posts().length, 1)
+  assert.match(fake.posts()[0].argv.at(-1) ?? "", /^body=@other review/)
+})
