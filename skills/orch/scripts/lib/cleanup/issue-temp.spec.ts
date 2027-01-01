@@ -386,11 +386,11 @@ test("마지막 PR 조회에서 외부 보관본만 바뀌어도 본문을 남�
   w.inventory.files.push({ kind: "pr-body", name: "body", archive, hash, delivered: { recipient: owner.recipient, hash } })
   let calls = 0
   w.manager.openedBody = () => {
-    if (++calls === 2) writeFileSync(archive, "변경")
+    if (++calls === 3) writeFileSync(archive, "변경")
     return "본문"
   }
   assert.equal(w.assess().ready, false)
-  assert.equal(calls, 2)
+  assert.equal(calls, 3)
 })
 
 test("발급한 복사본은 모든 객체가 별도로 보존된 때만 반납 판정을 통과한다", () => {
@@ -450,4 +450,22 @@ test("인계로 최초 배정이 사라져도 종료를 확인해 반납하고 �
   assert.equal(w.assess(check).ready, true)
   w.trees.push(w.use)
   assert.equal(w.assess(check).ready, false)
+})
+
+test("최종 목록을 읽는 도중 열린 PR 본문이 바뀌면 보류한다", () => {
+  const w = setup("pr-body")
+  const archive = join(w.root, "saved")
+  writeFileSync(join(w.use, "body"), "본문")
+  writeFileSync(archive, "본문")
+  const hash = createHash("sha256").update("본문").digest("hex")
+  w.inventory.files.push({ kind: "pr-body", name: "body", archive, hash, delivered: { recipient: owner.recipient, hash } })
+  let body = "본문",
+    lists = 0
+  w.manager.inventory = () => {
+    if (++lists === 3) body = "변경"
+    return w.inventory
+  }
+  w.manager.openedBody = () => body
+  assert.equal(w.assess().ready, false)
+  assert.equal(body, "변경")
 })

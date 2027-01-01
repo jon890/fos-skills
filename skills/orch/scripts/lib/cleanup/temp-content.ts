@@ -73,15 +73,19 @@ export function inspect(issue: ActiveIssue, source: Observations, list: Inventor
     if (file.kind === "input") continue
     if (!["result", "evidence", "pr-body"].includes(file.kind) || file.delivered?.recipient !== owner.recipient || file.delivered.hash !== file.hash)
       return hold("보관본 또는 전달 버전 미확인", "보관과 전달 확인")
-    if (file.kind === "pr-body") {
-      const body = source.openedBody(id, { ...owner })
-      if (owner.purpose !== "pr-body" || body === null || digest(body) !== file.hash) return hold("열린 PR의 본문이 다르다", "PR 확인")
-    }
   }
+  const bodyMatches = () => {
+    const file = list.files.find((f) => f.kind === "pr-body")
+    if (!file) return true
+    const body = source.openedBody(id, { ...owner })
+    return owner.purpose === "pr-body" && body !== null && digest(body) === file.hash
+  }
+  if (!bodyMatches()) return hold("열린 PR의 본문이 다르다", "PR 확인")
   const copySaved = () => owner.purpose !== "copy" || (list.repository && preservedCopy(use, parent, list.repository))
   if (!copySaved()) return hold("복사본의 변경이나 Git 객체 보존 미확인", "원본 대조")
   if (!jsonEqual(list, source.inventory(id, { ...owner }, generation))) return hold("검사 도중 목록 변경")
-  // 마지막 목록을 읽는 동안에도 보관 브랜치가 사라질 수 있다.
+  // 마지막 목록을 읽는 동안 열린 PR이나 보관 브랜치가 달라질 수 있다.
+  if (phase === "locked" && !bodyMatches()) return hold("열린 PR의 본문 변경", "PR 확인")
   if (phase === "locked" && !copySaved()) return hold("보관 저장소의 참조 변경", "원본 대조")
   for (const file of list.files) {
     if (file.kind !== "input" && !saved(file.archive, parent, file.hash)) return hold("보관본 미확인", "보관 확인")
