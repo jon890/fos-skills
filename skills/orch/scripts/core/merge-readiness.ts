@@ -74,6 +74,8 @@ export type Facts = {
   // 실패한 리뷰 체크(queue.auto_review.review_checks) 가운데 그 실행의 요약이나 로그에 한도 문구(REVIEW_QUOTA_PHRASES)가 있는 체크 이름.
   // 로그를 읽지 못한 체크는 넣지 않는다(실패 그대로다)
   reviewQuota: string[]
+  // 성공한 게시 체크의 경고는 같은 이름의 실패를 허용하는 목록에 넣지 않는다.
+  claudeWarning: boolean
   // 현재 HEAD 에 리뷰 상태가 없을 때, 같은 PR 의 이전 상태에서 확인한 아직 유효한 한도
   inheritedReviewQuota: string[]
   // Claude 한도를 대신할 현재 HEAD의 Codex 검토를 확인했는가
@@ -395,15 +397,54 @@ function quotaReviewChecks(ctx: Ctx): string[] {
 
 const isClaudeReview = (name: string) => /^claude-review(?:$|[- (])/i.test(name)
 
+export function claudePublications(facts: FactValues): Record<string, unknown>[] {
+  const checks = facts.checks?.ok ? facts.checks.value : []
+  const review = facts.reviewRollup?.ok ? currentChecks(facts.reviewRollup.value) : []
+  return [...checks, ...review].filter((row) => checkName(row) === "claude-review" && (row.conclusion ?? row.state) === "SUCCESS")
+}
+
+// 게시 명령의 환경과 출력만 본다. 다른 단계나 실행 명령에 인용한 문구는 근거가 아니다.
+export function claudePublicationResult(log: string, summary: unknown, pr: { number: number; head: string }, repository: string): "quota" | "completed" | null {
+  if (!/^[a-f0-9]{40}$/.test(pr.head)) return null
+  const lines = log.split("\n")
+  const command = "##[group]Run node scripts/pr/claude-review.ts publish .claude-review/result"
+  const start = lines.indexOf(command)
+  if (start < 0 || start !== lines.lastIndexOf(command)) return null
+  const end = lines.indexOf("##[endgroup]", start)
+  if (end < 0) return null
+  const env = lines.slice(start + 1, end)
+  if (!env.includes(`  PR_NUMBER: ${pr.number}`) || !env.includes(`  REVIEW_HEAD: ${pr.head}`)) return null
+  const next = lines.findIndex((line, i) => i > end && (line.startsWith("##[group]") || line === "Post job cleanup."))
+  const output = lines.slice(end + 1, next < 0 ? undefined : next)
+  const warning = `Claude 사용량 소진 · PR #${pr.number} · ${pr.head} · 대체 요청 `
+  const isQuota = (text: unknown) => text === warning + "미발송" || text === warning + "기존 기록 확인"
+  const normal = summary === "Claude 리뷰를 마쳤다" || summary === "같은 범위의 직전 리뷰 완료를 유지한다"
+  if (!normal && !isQuota(summary) && summary !== null && summary !== "실행 로그를 본다") return null
+  let quota = isQuota(summary)
+  const marker = "orch-claude-review:v1 "
+  const posted = `리뷰를 게시했다: https://${repository}/pull/${pr.number}#pullrequestreview-`
+  const skipped = ["이미 리뷰한 커밋 뒤로 새로 볼 변경이 없어 모델을 부르지 않는다", "바뀐 파일이 생성 파일뿐이라 리뷰하지 않는다", "새 변경이 생성 파일뿐이라 모델을 부르지 않는다"]
+  let completed = normal
+  for (const line of output) {
+    if (!line.trim()) continue
+    if (line.startsWith(marker) && isQuota(line.slice(marker.length))) quota = true
+    else if (line.startsWith(posted) && /^[0-9]+$/.test(line.slice(posted.length))) completed = true
+    else if (skipped.some((reason) => line === reason + ". 머지를 막는 앞 지적도 없다.")) completed = true
+    else return null
+  }
+  return quota ? "quota" : completed ? "completed" : null
+}
+
 function claudeQuota(ctx: Ctx): string[] {
-  return [...quotaChecks(ctx), ...(value(ctx, "inheritedReviewQuota") ?? [])].filter(isClaudeReview)
+  return [...quotaChecks(ctx), ...(value(ctx, "inheritedReviewQuota") ?? []), ...(value(ctx, "claudeWarning") ? ["claude-review"] : [])].filter(isClaudeReview)
 }
 
 // 준비 단계 성공이나 앞 커밋의 영수증이 한도 경고를 가리기 전에 대체 검토부터 확인한다.
 function reviewNeeds(ctx: Ctx): FactName[] {
   const names: FactName[] = ctx.ask.declinedBot?.length ? ["receipts"] : []
   if (reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0) names.push("reviewQuota")
-  if (names.some((name) => ctx.facts[name] === undefined)) return names
+  if (claudePublications(ctx.facts).length) names.push("claudeWarning")
+  if (names.some((name) => ctx.facts[name] === undefined) || ctx.facts.claudeWarning?.ok === false) return names
   const passed = reviewPassed(ctx)
   const missing = missingReviewChecks(ctx.facts, ctx.policy)
   if (missing.some(isClaudeReview) && claudeQuota(ctx).length === 0 && !ctx.facts.inheritedReviewQuota) return [...names, "inheritedReviewQuota"]
@@ -763,7 +804,7 @@ export const CONDITIONS: readonly Condition[] = [
     scope: "light",
     evaluate: 9,
     output: 5,
-    active: (ctx) => !ctx.policy.reviewTrust && (ctx.policy.review !== null || claudeQuota(ctx).length > 0 || Boolean(ctx.ask.declinedBot?.length)),
+    active: (ctx) => !ctx.policy.reviewTrust && (ctx.policy.review !== null || claudePublications(ctx.facts).length > 0 || claudeQuota(ctx).length > 0 || Boolean(ctx.ask.declinedBot?.length)),
     // 리뷰 체크가 실패했으면 한도인지도 본다(ci 조건과 같은 값이다)
     needs: (ctx) => chain(ctx, ["reviewRollup"], () => reviewNeeds(ctx)),
     tolerates: ["reviewQuota", "inheritedReviewQuota", "reviewQuotaConfirmed"],
@@ -785,6 +826,7 @@ export const CONDITIONS: readonly Condition[] = [
         const text = `Claude 사용량 소진. HEAD ${ctx.pr.head}의 Codex 리뷰 완료를 확인하지 못했다. 메인 작업반장이 검토 결과를 확인한 뒤 다시 검사한다`
         return { reasons: [reason(this, "review-blocked", text, "review", text)], notes }
       }
+      if (!ctx.policy.review && !ctx.ask.declinedBot?.length && !claude.length) return {}
       const judged = judgeReview({ claudeQuota: claude.length > 0, receipts: heads ? receipts.filter((note) => reviewsAny(note, heads)) : receipts, passedChecks, skipped }, review)
       // 근거(basis)는 상주 루프만 로그에 남긴다. 머지 전 검사와 머지 큐에도 보이게 알림 줄로도 낸다
       if (judged.ok) return { basis: judged.basis.join("; "), notes: skipped ? [...(notes ?? []), reviewSkipText(skipped)] : notes }

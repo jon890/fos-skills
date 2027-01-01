@@ -1464,3 +1464,28 @@ test("리뷰 체크로 정하지 않은 체크의 한도 실패는 믿는 봇의
     ["review-missing"],
   )
 })
+
+test("Claude 성공 경고를 확인해도 필수 검사와 같은 이름의 일반 실패, 미해결 지적은 머지를 막는다", () => {
+  const posted = { ...pass, name: "claude-review" }
+  const review = { checks: [posted.name] }
+  const judge = (rows: (typeof pass)[], change: FactValues = {}) =>
+    judgeReadiness(
+      snap({
+        checks: { ok: true, value: rows, head: HEAD },
+        reviewRollup: { ok: true, value: rows, head: HEAD },
+        claudeWarning: { ok: true, value: true, head: HEAD },
+        quotaCodexReview: { ok: true, value: true, head: HEAD },
+        reviewQuotaConfirmed: { ok: true, value: true, head: HEAD },
+        ...change,
+      }),
+      { ...policy, review },
+      { ...full, requireQuotaConfirmation: true },
+    )
+  const rows = [pass, posted]
+  assert.deepEqual(judge(rows).reasons, [])
+  assert.equal(judge(rows, { threads: { ok: true, value: "1" } }).reasons[0].code, "threads")
+  assert.equal(judge(rows, { reviewQuotaConfirmed: { ok: true, value: false } }).reasons[0].code, "review-quota-unconfirmed")
+  assert.equal(judge(rows, { quotaCodexReview: { ok: true, value: true, head: OTHER } }).reasons[0].code, "head")
+  assert.equal(judge([posted, { ...pass, conclusion: "FAILURE" }]).reasons[0].code, "ci-failed")
+  assert.equal(judge([...rows, { ...posted, conclusion: "FAILURE" }], { reviewQuota: { ok: true, value: [] } }).reasons[0].code, "ci-failed")
+})
