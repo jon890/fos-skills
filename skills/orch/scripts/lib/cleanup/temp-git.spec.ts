@@ -84,3 +84,14 @@ test("보관 저장소의 팩 폴더가 복사본을 가리키면 별도 보관�
   symlinkSync(pack, join(w.archive, ".git", "objects", "pack"))
   assert.equal(w.check(), false)
 })
+
+test("브랜치 이름에 worktree가 있어도 허용하되 실제 작업 경로와 외부 객체 설정은 막는다", () => {
+  const w = fixture()
+  const config = "config --local --name-only --list"
+  w.answers[config] = "branch.fix-worktree.remote\nbranch.include.merge\n"
+  assert.equal(w.check(), true)
+  for (const key of ["core.worktree", "extensions.worktreeConfig", "remote.origin.promisor", "extensions.partialclone", "includeif.gitdir:test.path", "core.fsmonitor", "filter.test.clean"]) {
+    w.answers[config] = key + "\n"
+    assert.equal(w.check(), false, key)
+  }
+})

@@ -57,7 +57,11 @@ function complete(repo: string): boolean {
   return (
     realpathSync(join(dir, "objects")) === join(dir, "objects") &&
     read(repo, "rev-parse", "--show-toplevel", "--is-shallow-repository") === repo + "\nfalse\n" &&
-    !/promisor|partialclone|include|worktree|fsmonitor|filter\./i.test(read(repo, "config", "--local", "--name-only", "--list")) &&
+    !read(repo, "config", "--local", "--name-only", "--list")
+      .split("\n")
+      .some((key) =>
+        /^(?:core\.(?:worktree|fsmonitor)|extensions\.(?:worktreeconfig|partialclone)|remote\..+\.(?:promisor|partialclonefilter)|include\.path|includeif\..+\.path|filter\..+)$/i.test(key),
+      ) &&
     !read(repo, "fsck", "--full", "--no-dangling")
   )
 }
