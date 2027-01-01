@@ -74,7 +74,7 @@ function objects(output: string): Set<string> {
 
 // 관리자가 지정한 독립 보관 저장소의 로컬 브랜치와 태그만 지속 참조다.
 export function preservedCopy(use: string, parent: string, archive: string): boolean {
-  if (inside(archive, parent) || inside(parent, archive) || realpathSync(archive) !== archive || !complete(use) || !complete(archive)) return false
+  if (inside(archive, parent) || inside(parent, archive) || realpathSync(archive) !== archive || !complete(use)) return false
   if (read(use, "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=all", "--ignore-submodules=none")) return false
   if (
     read(use, "ls-files", "-v", "-z")
@@ -82,7 +82,16 @@ export function preservedCopy(use: string, parent: string, archive: string): boo
       .some((line) => line && !line.startsWith("H "))
   )
     return false
-  const all = objects(read(use, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"))
+  return archivedObjects(parent, archive, copyObjects(use))
+}
+
+export function copyObjects(use: string): string[] {
+  return [...objects(read(use, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"))]
+}
+
+// 복구할 때는 복사본의 .git 일부가 이미 사라졌을 수 있다.
+export function archivedObjects(parent: string, archive: string, all: string[]): boolean {
+  if (!all.length || inside(archive, parent) || inside(parent, archive) || realpathSync(archive) !== archive || !complete(archive)) return false
   const saved = objects(read(archive, "rev-list", "--objects", "--no-object-names", "--branches", "--tags"))
-  return [...all].every((id) => saved.has(id))
+  return all.every((id) => saved.has(id))
 }

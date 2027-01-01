@@ -21,7 +21,7 @@ function digest(data: Buffer | string): string {
   return createHash("sha256").update(data).digest("hex")
 }
 
-function saved(file: string, parent: string, hash: string): boolean {
+export function saved(file: string, parent: string, hash: string): boolean {
   if (realpathSync(file) !== file || inside(file, parent)) return false
   const stat = lstatSync(file)
   return stat.isFile() && stat.nlink === 1 && digest(readFileSync(file)) === hash
