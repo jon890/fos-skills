@@ -8,12 +8,23 @@ export type Line = {
   card?: Question
   approval?: ApprovalView
   url?: string
+  decisionId?: string
   blocked?: boolean
   retry?: string
   item?: string
 }
 export type Results = { requests?: string[]; replies?: ReplyReceipt[]; sync?: { line: Line; running: boolean; failed: boolean }; history: Line[]; sources: Record<string, string | null> }
-export type BoardView = Results & { attention: Line[]; cards?: import("./view/index.ts").CardData[]; fingerprint?: string; causes?: string[] }
+export type OpenPull = Line & { number: number; author: string; pending: number; status: import("./view/sections.ts").Status }
+export type BoardView = Results & {
+  loose?: { name: string; working: boolean; answering: boolean }[]
+  cloud?: { counts: string[]; rows: Line[] }
+  pulls?: OpenPull[]
+  schedules?: (import("../../types/index.d.ts").BoardSchedule & { source?: "orca"; timezone?: string })[]
+  attention: Line[]
+  cards?: import("./view/index.ts").CardData[]
+  fingerprint?: string
+  causes?: string[]
+}
 export type Ref = { key: string; version: string }
 export type Query = ({ part: "list" } | { part: "results" | "board" | "saved"; repo: Ref }) & { cursor: string | null; version: string | null }
 export type Action =

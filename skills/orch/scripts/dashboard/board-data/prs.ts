@@ -16,7 +16,7 @@ export function linked(item: Item, root: string): number[] {
 }
 
 const fields =
-  "number title url state headRefName headRefOid isDraft mergeStateStatus reviewDecision updatedAt commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt completedAt} ... on StatusContext{context state targetUrl}}}}}}}"
+  "number title url state author{login} headRefName headRefOid isDraft mergeStateStatus reviewDecision updatedAt commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt completedAt} ... on StatusContext{context state targetUrl}}}}}}}"
 type Pull = {
   number: number
   title: string
