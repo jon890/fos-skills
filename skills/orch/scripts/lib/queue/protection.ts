@@ -160,18 +160,30 @@ export function checkMerge(cwd: string, repo: Repository, number: number, oid: s
     requireKnown(p.number === number && p.state === "open" && p.draft === false && isObject(p.head) && p.head.sha === oid && isObject(p.base) && p.base.ref === base && validOid(p.base.sha))
     return p.base.sha
   }
-  const sha = read()
   proof.branch(cwd, { head: { ...repo, ref: "refs/heads/" + base }, base: repo })
-  proof.facts.push(sha)
-  if (method === "merge") {
-    const commits = incoming(cwd, repo, sha, oid)
-    proof.facts.push(commits)
-    const heads = openPullHeads(cwd, repo)
-    requireKnown(heads?.some((p) => p.number === number && p.oid === oid) && heads, "열린 PR 목록을 확인하지 못했다")
-    const indirect = heads.filter((pr) => pr.number !== number && commits.has(pr.oid))
-    proof.facts.push(new Set(indirect.map((pr) => pr.number)))
-    for (const pr of indirect) proof.pr(cwd, repo, pr.number, undefined, pr.oid)
+  // 비교가 실패해도 호출자가 구성원과 직접 머지할 PR의 보호를 따로 확인한다.
+  let sha: string
+  let indirect: NonNullable<ReturnType<typeof openPullHeads>> = []
+  try {
+    sha = read()
+    proof.facts.push(sha)
+    if (method === "merge") {
+      const commits = incoming(cwd, repo, sha, oid)
+      proof.facts.push(commits)
+      const heads = openPullHeads(cwd, repo)
+      requireKnown(heads?.some((p) => p.number === number && p.oid === oid) && heads, "열린 PR 목록을 확인하지 못했다")
+      indirect = heads.filter((pr) => pr.number !== number && commits.has(pr.oid))
+      proof.facts.push(new Set(indirect.map((pr) => pr.number)))
+    }
+  } catch (error) {
+    proof.allow({ status: "확인 불가", reason: error instanceof WriteHeld ? error.message : "머지 기준과 간접 머지 대상을 다시 확인한다" })
+    return undefined
   }
-  requireKnown(read() === sha, "머지 기준이 바뀌었다")
+  for (const pr of indirect) proof.pr(cwd, repo, pr.number, undefined, pr.oid)
+  try {
+    requireKnown(read() === sha, "머지 기준이 바뀌었다")
+  } catch {
+    proof.allow({ status: "확인 불가", reason: "머지 기준이 바뀌었거나 확인할 수 없다" })
+  }
   return sha
 }

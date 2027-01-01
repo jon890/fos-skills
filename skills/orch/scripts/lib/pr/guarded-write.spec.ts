@@ -773,3 +773,11 @@ test("새 브랜치의 비공개 조회 범위를 확인하지 못하면 열린 
   create()
   assert.equal(sent, true)
 })
+
+test("간접 머지 비교가 잘려도 직접 머지할 PR의 보호 주소를 먼저 알린다", (t) => {
+  const { w, run, state } = world(t)
+  state.short = true
+  state.blocked.add(1)
+  assert.throws(() => run(() => callMerge("1", "merge", String(w.pr(1).headRefOid))), /pull\/1 보호 켜짐/)
+  assert.equal(w.calls("pulls.merge").length, 0)
+})
