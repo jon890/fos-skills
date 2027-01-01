@@ -712,9 +712,9 @@ export const CONDITIONS: readonly Condition[] = [
     evaluate: 9,
     output: 5,
     active: (ctx) => Boolean(ctx.policy.reviewTrust),
-    needs: () => ["reviewEvidence"],
+    needs: (ctx) => ["reviewEvidence", ...ruleNeeds(ctx)],
     judge(ctx) {
-      const decision = judgeFallbackReview(ctx.pr, ctx.policy.reviewTrust as ReviewTrust, value(ctx, "reviewEvidence") as ReviewEvidence)
+      const decision = judgeFallbackReview(ctx.pr, ctx.policy.reviewTrust as ReviewTrust, value(ctx, "reviewEvidence") as ReviewEvidence, requiredOf(ctx).required)
       if (decision.status === "passed") return { basis: decision.text }
       return { reasons: [reason(this, decision.status === "pending" ? "fallback-pending" : "review-blocked", decision.text, "review", decision.text)] }
     },

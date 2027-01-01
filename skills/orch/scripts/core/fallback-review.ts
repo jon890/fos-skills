@@ -47,6 +47,8 @@ export type ReviewEvidence = {
   request?: Request
   // 모든 페이지와 현재 범위를 다시 확인한 뒤에만 채운다. 누락과 조회 실패는 통과시키지 않는다.
   complete: boolean
+  labels: string[]
+  files: string[]
   requiredChecks: { name: string; conclusion: string; head: string }[]
   blockingFindings: number
   unresolvedThreads: number
@@ -138,7 +140,7 @@ function codexResult(r: Request, t: ReviewTrust, c: Scope): Decision {
   return { status: "passed", text: "Codex 대체 리뷰 완료" }
 }
 
-function decide(pr: ReviewSubject, t: ReviewTrust, e: ReviewEvidence): Decision {
+function decide(pr: ReviewSubject, t: ReviewTrust, e: ReviewEvidence, required: readonly string[]): Decision {
   const c = e.current
   if (
     e.version !== 1 ||
@@ -173,7 +175,7 @@ function decide(pr: ReviewSubject, t: ReviewTrust, e: ReviewEvidence): Decision 
   if (e.blockingFindings !== 0 || e.unresolvedThreads !== 0) return block("차단 지적 또는 미해결 리뷰 스레드가 있다")
   if (
     !t.required.length ||
-    !t.required.every((name) => name.trim() && e.requiredChecks.some((row) => row.name === name)) ||
+    ![...t.required, ...required].every((name) => name.trim() && e.requiredChecks.some((row) => row.name === name)) ||
     !e.requiredChecks.every((row) => row.name.trim() && row.head === c.head && row.conclusion === "SUCCESS")
   )
     return block("필수 검사 통과를 확인할 수 없다")
@@ -219,9 +221,9 @@ function decide(pr: ReviewSubject, t: ReviewTrust, e: ReviewEvidence): Decision 
   return block("참조한 리뷰의 완료 기록이 없다")
 }
 
-export function judgeFallbackReview(pr: ReviewSubject, trust: ReviewTrust, evidence: ReviewEvidence): Decision {
+export function judgeFallbackReview(pr: ReviewSubject, trust: ReviewTrust, evidence: ReviewEvidence, required: readonly string[] = []): Decision {
   try {
-    return decide(pr, trust, evidence)
+    return decide(pr, trust, evidence, required)
   } catch {
     return block("리뷰 증거 형식이 올바르지 않다")
   }

@@ -759,3 +759,17 @@ test("같은 실행의 건너뛴 재시도로는 준비됨을 저장하거나 �
   assert.match(r.stderr, /재시도/)
   assert.deepEqual([orcaLog, recordEvents(tmp, "feat/x")], [[], []])
 })
+
+test("라벨과 변경 경로가 요구하는 검사 결과가 빠지면 준비됨을 보내지 않는다", async () => {
+  const current = evidence(42, SHA, "feat/x")
+  Object.assign(current, { labels: ["full"], files: ["src/a.ts"] })
+  writeFileSync(join(tmp, "config.json"), JSON.stringify({ queue: { required_rules: [{ when: { label: "full", paths: ["src/**"] }, require: "integration" }] } }))
+  const facts = { baseRefName: "main", headRefOid: SHA, url: "https://github.com/owner/repo/pull/42", isCrossRepository: false }
+  const send = () => withReviewSource({ trust, read: () => current }, () => report(["--ready", "42", "--head", SHA], SENT, 0, undefined, { PR_FACTS: JSON.stringify(facts) }))
+  const r = await send()
+  assert.equal(r.status, 1, r.stderr)
+  assert.match(r.stderr, /필수 검사/)
+  assert.deepEqual([orcaLog, recordEvents(tmp, "feat/x")], [[], []])
+  current.requiredChecks.push({ name: "integration", head: SHA, conclusion: "SUCCESS" })
+  assert.equal((await send()).status, 0)
+})

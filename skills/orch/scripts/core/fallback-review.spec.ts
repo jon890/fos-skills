@@ -137,3 +137,24 @@ test("같은 실행을 재시도해 건너뛰면 앞 시도의 소진으로 대�
   skippedRetry(e)
   assert.equal(judge(e), "blocked")
 })
+
+test("묶음 구성 PR의 라벨에 필요한 검사를 확인하지 못하면 리뷰 완료로 통과할 수 없다", () => {
+  const policy: ReadinessPolicy = {
+    reviewTrust: trust,
+    required: ["CI"],
+    requiredRules: [{ label: "full", paths: null, require: ["integration"] }],
+    allowFail: [],
+    allowNoChecks: false,
+    review: null,
+    integrationRules: [],
+    migrationDirs: {},
+    privateWords: false,
+  }
+  const e = evidence()
+  const result = judgeReadiness({ pr, facts: { labels: { ok: true, value: ["full"] }, reviewEvidence: { ok: true, value: e }, checks: { ok: true, value: [] } } }, policy, {
+    scope: "light",
+    only: ["ci", "review"],
+    batchMember: { head: pr.head },
+  })
+  assert.ok(result.reasons.some((r) => r.text.includes("필수 검사")))
+})

@@ -13,6 +13,8 @@ export function evidence(pr = 1, head = "a".repeat(40), branch = "feat-1"): Revi
     version: 1,
     current: { ...scope, base, branch, baseBranch: "main", headRepoId: 10 },
     complete: true,
+    labels: [],
+    files: [],
     requiredChecks: [{ name: "CI", head, conclusion: "SUCCESS" }],
     blockingFindings: 0,
     unresolvedThreads: 0,

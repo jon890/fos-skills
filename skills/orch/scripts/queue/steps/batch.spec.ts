@@ -73,6 +73,7 @@ test("묶음 머지 직전 한 구성 PR의 차단 지적이 다시 열리면 �
       trust,
       read: (_, n) => {
         const e = evidence(n, String(w.pr(n).headRefOid), "feat/" + n)
+        e.requiredChecks.push({ name: "Tests", head: e.current.head, conclusion: "SUCCESS" })
         if (n === 2 && reopened) e.blockingFindings++
         return e
       },
