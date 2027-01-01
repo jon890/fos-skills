@@ -3,7 +3,7 @@ import { boardWindow, type Choice, type Question, type SelectionError } from "..
 import type { ApprovalView, Decision, Proof, Action, Outcome, Answer, BoardView, Results, Line, Query, Ref } from "../../../modules/work-board/panel.ts"
 
 const errors = {
-  missing: "저장소 등록이 바뀌었습니다. 다시 선택하세요.",
+  missing: "선택한 저장소를 찾을 수 없습니다. 다시 선택하세요.",
   denied: "이 저장소를 읽을 권한이 없습니다.",
   changed: "조회 중 내용이 바뀌었습니다. 다시 확인합니다.",
   unavailable: "연결을 확인할 수 없습니다. 다시 시도합니다.",
@@ -395,10 +395,11 @@ export function setup(ctx: PanelContext) {
       approvals.reset()
       board.select(key)
     }
+    let emptyList = false
     function publish(view?: Rendered) {
       if (signal.aborted) return
       const { choices, selected, error } = board.state()
-      set(state, { choices, selected, error, view })
+      set(state, { choices, selected, error: emptyList && error === "missing" ? undefined : error, view })
     }
     if (key) publish()
     async function load<T>(command: { part: "list" } | { part: "results"; repo: Ref }) {
@@ -424,7 +425,11 @@ export function setup(ctx: PanelContext) {
     try {
       await board.refresh(async () => {
         const list = await load<Choice[]>({ part: "list" })
-        return list.ok ? { ok: true, repos: list.data } : list
+        if (!list.ok) return list
+        const repos = list.data.filter((repo) => repo.main)
+        // 선택을 잃은 기록은 유지하되 후보가 없을 때는 메인 열기를 안내한다.
+        emptyList = repos.length === 0
+        return { ok: true, repos }
       })
       if (signal.aborted) return
       if (!board.state().ready) {
@@ -523,21 +528,13 @@ export default function Panel() {
           새로고침
         </Button>
       </Row>
-      <Select
-        label="저장소"
-        placeholder="저장소 선택"
-        value={selected?.key ?? ""}
-        onChange={(key) => refresh(key)}
-        options={choices.map((row) => ({ value: row.key, label: row.label + (row.main ? "" : " · 메인 없음") }))}
-      />
+      <Select label="저장소" placeholder="저장소 선택" value={selected?.key ?? ""} onChange={(key) => refresh(key)} options={choices.map((row) => ({ value: row.key, label: row.label }))} />
       {error ? (
         <Text tone="danger">{errors[error]}</Text>
       ) : !choices.length ? (
-        <Text>등록된 저장소가 없으면 메인을 열어 주세요.</Text>
+        <Text>열린 메인이 없습니다. 저장소에서 메인을 열어 주세요.</Text>
       ) : !selected ? (
         <Text>조회할 저장소를 선택하세요.</Text>
-      ) : !selected.main ? (
-        <Text tone="warning">열린 메인이 없습니다. 등록된 내역만 표시합니다.</Text>
       ) : null}
       {view && selected ? (
         <Stack gap="sm">
