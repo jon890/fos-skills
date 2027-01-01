@@ -1,15 +1,18 @@
 import { createHash } from "node:crypto"
 import assert from "node:assert/strict"
-import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
+import fs, { existsSync, chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import type { Action, TempRequest } from "../../core/temp-lifecycle.ts"
 import type { Inventory } from "./temp-content.ts"
-import { assessTemp, type RetentionManager, type TempManager } from "./temp-lifecycle.ts"
+import { issueTemp, assessTemp, type RetentionManager, type TempManager } from "./temp-lifecycle.ts"
+import { recoverTemp, type RecoveryManager } from "./temp-recovery.ts"
 import { parseRegistry } from "./temp-lifecycle.schema.ts"
 import { forgetLaunch, recordLaunch } from "../launch/launched.ts"
 import { currentRunner, withRun } from "../proc.ts"
+import { tryTake, withOwnerLock, OwnerLockBusy } from "../owner-lock.ts"
 import { stateFile } from "../state-layout.ts"
 import { issueTempCommand } from "./issue-temp.ts"
 
@@ -135,7 +138,7 @@ test("등록 실패나 손상, 중복, 미지원 버전, 종료 기록에서는 
   const saved = w.read()
   const row = saved.issues[0]
   for (const bad of [
-    { ...saved, version: 3 },
+    { ...saved, version: 999 },
     { ...saved, issues: [row, row] },
     { ...saved, issues: [{ ...row, identity: {} }] },
   ]) {
@@ -252,7 +255,7 @@ test("구버전 첫 사용은 유지하며 종료 기록이나 자식 확인이 
   }
   w.manager.stopped = () => ({ executionEnded: true, childrenEnded: true })
   assert.equal(w.assess().ready, true)
-  assert.equal(w.read().version, 2)
+  assert.equal(w.read().version, 3)
   w.issue({ ...request, purpose: "home" }, 2)
 })
 
@@ -471,4 +474,234 @@ test("최종 목록을 읽는 도중 열린 PR 본문이 바뀌면 보류한다"
   w.manager.openedBody = () => body
   assert.equal(w.assess().ready, false)
   assert.equal(body, "변경")
+})
+
+const proof = { pid: process.pid, exclusive: true, childrenEnded: true, preservationPinned: true }
+
+function cleanupFixture() {
+  const w = setup()
+  mkdirSync(join(w.use, "dir"))
+  for (const name of ["dir/a", "dir/b"]) {
+    writeFileSync(join(w.use, name), name)
+    w.inventory.files.push({ name, kind: "input", hash: createHash("sha256").update(name).digest("hex") })
+  }
+  const manager: RecoveryManager = { ...w.manager, prove: () => proof }
+  const folder = dirname(w.use)
+  const run = () => {
+    const cwd = process.cwd()
+    const result = withRun(w.runner.git, () => recoverTemp(manager, w.id))
+    assert.equal(process.cwd(), cwd)
+    for (const file of w.controls) assert.equal(readFileSync(file, "utf8"), "유지")
+    return result
+  }
+  return { ...w, manager, folder, run }
+}
+
+// 잠금 폴더와 등록부 조작은 그대로 두고 발급 대상의 상대 이름 조작만 가로챈다.
+function traceRemoval(w: ReturnType<typeof cleanupFixture>, calls: string[], stop?: string) {
+  const originals = { unlinkSync: fs.unlinkSync, rmdirSync: fs.rmdirSync, renameSync: fs.renameSync }
+  try {
+    for (const op of ["unlinkSync", "rmdirSync"] as const) {
+      fs[op] = (file) => {
+        if (typeof file !== "string" || file.startsWith("/")) return originals[op](file)
+        assert.ok(!file.includes("/"))
+        if (stop === "before:" + file) throw new Error("직전 중단")
+        calls.push(file)
+        originals[op](file)
+        if (stop === "after:" + file) throw new Error("직후 중단")
+      }
+    }
+    fs.renameSync = (from, to) => {
+      if (String(from).startsWith(w.parent) || String(to).startsWith(w.parent)) calls.push("이동")
+      originals.renameSync(from, to)
+    }
+    syncBuiltinESMExports()
+    return w.run()
+  } finally {
+    Object.assign(fs, originals)
+    syncBuiltinESMExports()
+  }
+}
+
+test("모든 항목의 삭제 직전과 직후에 중단해도 배타성을 다시 확인하고 한 번씩만 지운다", () => {
+  for (const when of ["before", "after"])
+    for (const leaf of ["b", "a", "dir", "use", "marker", "발급"]) {
+      const w = cleanupFixture()
+      assert.equal(w.assess().ready, true)
+      const calls: string[] = []
+      assert.equal(traceRemoval(w, calls, when + ":" + (leaf === "발급" ? w.id : leaf)), "held")
+      assert.equal(w.read().issues[0].status, "removing")
+      w.manager.prove = () => null
+      assert.equal(traceRemoval(w, calls), "held")
+      assert.equal(withRun(w.git, () => assessTemp(w.manager, w.id, { kind: "use", key: "late", session: "later" })).ready, false)
+      w.manager.prove = () => proof
+      assert.equal(traceRemoval(w, calls), "closed")
+      assert.equal(existsSync(w.folder), false)
+      assert.equal(w.read().issues[0].status, "closed")
+      assert.equal(traceRemoval(w, calls), "closed")
+      assert.deepEqual(calls, ["b", "a", "dir", "use", "marker", w.id])
+      w.issue({ ...request, purpose: "home" }, 2)
+    }
+})
+
+test("최종 검사 뒤 발급 폴더나 상위를 교체하면 대체 경로를 이동하거나 지우지 않는다", () => {
+  for (const target of ["folder", "parent", "link"]) {
+    const w = cleanupFixture()
+    assert.equal(w.assess().ready, true)
+    const swap = renameSync
+    let inode = 0,
+      proofs = 0
+    w.manager.prove = () => {
+      if (++proofs === 2) {
+        const dir = target === "folder" ? w.folder : w.parent
+        swap(dir, dir + "-old")
+        if (target === "link") symlinkSync(dir + "-old", dir)
+        else {
+          mkdirSync(w.folder, { recursive: true, mode: 0o700 })
+          if (target === "parent") writeFileSync(join(w.parent, "sibling"), "유지")
+          writeFileSync(join(w.folder, "data"), "교체")
+        }
+        inode = statSync(w.folder).ino
+      }
+      return proof
+    }
+    const calls: string[] = []
+    assert.equal(traceRemoval(w, calls), "held")
+    assert.equal(traceRemoval(w, calls), "held")
+    assert.deepEqual(calls, [])
+    assert.equal(statSync(w.folder).ino, inode)
+    if (target !== "link") assert.equal(readFileSync(join(w.folder, "data"), "utf8"), "교체")
+  }
+})
+
+test("공유, 배타 증명 누락, 미분류 파일, 내부 링크와 워크트리가 있으면 처음부터 남긴다", () => {
+  for (const kind of ["share", "reserve", "proof", "pid", "children", "archive", "unknown", "link", "tree", "changed"]) {
+    const w = cleanupFixture()
+    assert.equal(w.assess().ready, true)
+    if (kind === "share" || kind === "reserve") w.assess({ kind: kind === "share" ? "use" : "reserve", key: "late", session: "guest" })
+    if (kind === "proof") w.manager.prove = () => ({ ...proof, exclusive: false })
+    if (kind === "pid") w.manager.prove = () => ({ ...proof, pid: 0 })
+    if (kind === "children") w.manager.prove = () => ({ ...proof, childrenEnded: false })
+    if (kind === "archive") w.manager.prove = () => ({ ...proof, preservationPinned: false })
+    if (kind === "unknown") writeFileSync(join(w.use, ".unknown"), "보존")
+    if (kind === "link") symlinkSync(w.controls[0], join(w.use, "link"))
+    if (kind === "tree") w.trees.push(w.use)
+    if (kind === "changed") writeFileSync(join(w.use, "dir/a"), "변경")
+    const calls: string[] = []
+    assert.equal(traceRemoval(w, calls), "held", kind)
+    assert.deepEqual(calls, [])
+    assert.equal(readFileSync(join(w.use, "dir/b"), "utf8"), "dir/b")
+  }
+})
+
+test("중단 뒤 예정 밖 소실, 새 파일, 내용과 신원 변경, 기록 손상은 남은 폴더 전체를 보존한다", () => {
+  for (const kind of ["missing", "extra", "hash", "identity", "record", "position"]) {
+    const w = cleanupFixture()
+    w.assess()
+    assert.equal(traceRemoval(w, [], "before:b"), "held")
+    const a = join(w.use, "dir/a")
+    if (kind === "missing" || kind === "identity") renameSync(a, join(w.root, "old"))
+    if (kind === "identity") writeFileSync(a, "dir/a")
+    if (kind === "hash") writeFileSync(a, "changed")
+    if (kind === "extra") writeFileSync(join(w.use, "extra"), "new")
+    if (kind === "record" || kind === "position") {
+      const data = w.read()
+      const journal = data.issues[0].journal
+      if (kind === "record") journal.entries[0].name = "../sibling"
+      else journal.next++
+      w.save(data)
+    }
+    const calls: string[] = []
+    assert.equal(traceRemoval(w, calls), "held")
+    assert.deepEqual(calls, [])
+    assert.ok(existsSync(join(w.use, "dir/b")))
+  }
+})
+
+test("이전 프로세스가 남긴 잠금을 회수하고 정리 중에는 다른 실행에 잠금을 넘기지 않는다", () => {
+  const w = cleanupFixture()
+  w.assess()
+  const lock = stateFile(w.repo, "temp-lifecycle").read((dir) => dir + ".lock")
+  assert.equal(tryTake(lock, "2147483647 stale"), true)
+  let busy = false
+  w.manager.prove = () => {
+    assert.throws(() => withOwnerLock(lock, () => {}, { waitMs: 0 }), OwnerLockBusy)
+    busy = true
+    return proof
+  }
+  assert.equal(w.run(), "closed")
+  assert.equal(busy, true)
+})
+
+test("자식 종료와 증빙 전달이 불확실하면 재시작 뒤에도 보존하고 완료와 실제 부재를 함께 확인한다", () => {
+  for (const kind of ["child", "evidence"]) {
+    const w = cleanupFixture()
+    const archive = join(w.root, "archive")
+    writeFileSync(archive, "dir/a")
+    const first = w.inventory.files[0]
+    const evidence = { ...first, kind: "evidence" as const, archive, delivered: null }
+    if (kind === "child") w.manager.stopped = () => null
+    else w.inventory.files[0] = evidence
+    const release = () => withRun(w.git, () => assessTemp(w.manager, w.id, { kind: "release", key: "first", session: request.session }))
+    assert.equal(release().ready, false)
+    for (const manager of [w.manager, { ...w.manager }]) {
+      assert.equal(
+        withRun(w.git, () => recoverTemp(manager, w.id)),
+        "held",
+      )
+      assert.equal(w.read().issues[0].status, "active")
+      assert.ok(existsSync(w.folder))
+    }
+    w.manager.stopped = () => ({ executionEnded: true, childrenEnded: true })
+    w.inventory.files[0] = { ...evidence, delivered: { recipient: owner.recipient, hash: first.hash } }
+    assert.equal(release().ready, true)
+    assert.equal(traceRemoval(w, [], "after:b"), "held")
+    writeFileSync(archive, "변경")
+    assert.equal(w.run(), "held")
+    assert.equal(readFileSync(join(w.use, "dir/a"), "utf8"), "dir/a")
+    writeFileSync(archive, "dir/a")
+    assert.equal(w.run(), "closed")
+    assert.ok(!existsSync(w.folder))
+    mkdirSync(w.folder)
+    assert.equal(w.run(), "held")
+    assert.ok(existsSync(w.folder))
+  }
+})
+
+test("이전 버전의 반납 기록도 다시 검사하고 최종 승인 중 등록부가 바뀌면 덮어쓰지 않는다", () => {
+  const w = cleanupFixture()
+  w.assess()
+  const old = { ...w.read(), version: 2 }
+  w.save(old)
+  let count = 0
+  w.manager.prove = () => {
+    if (++count === 2) w.save({ ...old, issues: [] })
+    return proof
+  }
+  assert.equal(w.run(), "held")
+  assert.deepEqual(w.read().issues, [])
+  assert.ok(existsSync(join(w.use, "dir/a")))
+  w.save(old)
+  assert.equal(w.run(), "closed")
+})
+
+test("같은 배정에서 발급 건이 하나라도 남으면 관리자는 재시작 후에도 재배정을 보류한다", () => {
+  const w = cleanupFixture()
+  w.assess()
+  const other = { ...request, purpose: "home" as const, request: "second" }
+  const second = join(w.parent, "sibling")
+  const issuer = { repo: w.repo, parent: w.parent, instance: "local", active: () => ({ ...owner, ...other }) }
+  const use = withRun(w.git, () => issueTemp(issuer, other))
+  const id = dirname(use).split("/").pop()!
+  const canReassign = () => w.read().issues.every((row) => row.status === "closed" && withRun(w.git, () => recoverTemp({ ...w.manager }, row.id)) === "closed")
+  assert.equal(w.run(), "closed")
+  assert.equal(canReassign(), false)
+  const manager = { ...w.manager, inventory: () => ({ files: [] }) }
+  assert.equal(withRun(w.git, () => assessTemp(manager, id, first)).ready, true)
+  assert.equal(
+    withRun(w.git, () => recoverTemp(manager, id)),
+    "closed",
+  )
+  assert.equal(canReassign(), true)
+  assert.equal(readFileSync(second, "utf8"), "유지")
 })

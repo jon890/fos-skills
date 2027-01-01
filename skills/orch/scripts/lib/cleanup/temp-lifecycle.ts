@@ -65,7 +65,7 @@ function load(dir: string, started: string, initialize = false): Registry {
   if (initialize && !lstatSync(dir, { throwIfNoEntry: false }) && !lstatSync(started, { throwIfNoEntry: false })) {
     writeFileSync(started, "", { flag: "wx", mode: 0o600, flush: true })
     mkdirSync(dir, { mode: 0o700 })
-    return { version: 2, issues: [] }
+    return { version: 3, issues: [] }
   }
   privateEntry(started, "marker")
   if (lstatSync(started).size !== 0) throw new Error("발급 시작 표식이 손상됐다")
@@ -125,29 +125,40 @@ export type RetentionManager = Pick<TempManager, "repo" | "parent" | "instance">
     stopped: (id: string, owner: TempOwner, action: Action) => { executionEnded: boolean; childrenEnded: boolean } | null
   }
 
-function locked<T>(manager: RetentionManager, id: string, work: (issue: ActiveIssue, saveChange: () => void) => T): T {
+export function withTempRecord<T>(manager: Pick<TempManager, "repo" | "parent" | "instance">, id: string, work: (issue: TempIssue, persist: (next: TempIssue) => void) => T): T {
   return writeState(manager.repo, (state) => {
     const dir = state.at("temp-lifecycle")
     const started = state.at("temp-lifecycle-started")
     return withOwnerLock(dir + ".lock", () => {
       const registry = load(dir, started)
-      const issue = registry.issues.find((i) => i.id === id)
-      if (!issue || issue.status !== "active" || issue.parent !== manager.parent || issue.owner.instance !== manager.instance) throw new Error("활성 발급 미확인")
+      const index = registry.issues.findIndex((i) => i.id === id)
+      const issue = registry.issues[index]
+      if (!issue || issue.parent !== manager.parent || issue.owner.instance !== manager.instance) throw new Error("활성 발급 미확인")
       const before = structuredClone(registry)
       // 인계하면 최초 배정은 사라진다. 이후에는 등록부와 실행 관리자가 소유를 확인한다.
       checkTrees(state, manager)
-      checkedUse(issue)
+
       const verify = () => {
         if (!jsonEqual(before, load(dir, started))) throw new Error("검사 도중 등록부 변경")
       }
-      const result = work(issue, () => {
+      const result = work(issue, (next) => {
+        checkTrees(state, manager)
         verify()
+        registry.issues[index] = next
         save(dir, registry)
         before.issues = structuredClone(registry.issues)
       })
       verify()
       return result
     })
+  })
+}
+
+function locked<T>(manager: RetentionManager, id: string, work: (issue: ActiveIssue, saveChange: () => void) => T): T {
+  return withTempRecord(manager, id, (issue, persist) => {
+    if (issue.status !== "active") throw new Error("활성 발급 미확인")
+    checkedUse(issue)
+    return work(issue, () => persist(issue))
   })
 }
 
