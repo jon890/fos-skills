@@ -97,6 +97,7 @@ test("발송 여부와 기록을 모두 잃으면 빈 댓글 목록만으로 복
 })
 
 const invalid: [string, (x: ReturnType<typeof sample>) => unknown][] = [
+  ["커밋 불명인 실제 요청", (x) => x.s.comments.push({ ...x.comment, head: "" })],
   ["저장소 장애", (x) => (x.s.storage = "unavailable")],
   ["기록 유실", (x) => (x.s.storage = "lost")],
   ["출처 불명인 실제 요청", (x) => x.s.comments.push({ ...x.comment, author: "unknown" })],
@@ -219,9 +220,14 @@ test("새 시도의 소진을 다시 입증해야 원래 요청을 재사용한�
 })
 
 test("새 커밋에는 새 소진 증거로 별도 요청을 예약할 수 있다", () => {
-  const { store } = confirmed()
-  const { scope, s } = sample("f".repeat(40))
+  const { store, comment: old } = confirmed()
+  const { scope, s, comment, receipt, history } = sample("f".repeat(40))
+  s.comments.push(old)
+  comment.id = receipt.id = history.changes[0].requestId = 29
   const lease = store.lock(scope)!
   assert.ok(store.reserve(s, lease))
   assert.equal(store.send(s, lease)?.head, scope.head)
+  s.comments.push(comment)
+  assert.ok(store.confirm(s, lease, receipt))
+  assert.equal(store.judge(s, history).status, "passed")
 })

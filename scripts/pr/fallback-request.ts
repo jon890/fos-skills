@@ -73,8 +73,14 @@ function sameScope(a: Scope, b: Scope) {
   return a.repoId === b.repoId && a.pr === b.pr && a.head === b.head && a.ancestor === b.ancestor
 }
 
+// 범위를 알 수 없는 실제 요청은 다른 커밋의 댓글로 단정하지 않는다.
+function candidates(s: Snapshot) {
+  const current = key(s.input.evidence.current)
+  return s.comments.filter((c) => c.kind !== "copy" && (!counter(c.repoId) || !c.repoId || !counter(c.pr) || !c.pr || !sha(c.head) || key(c) === current))
+}
+
 function original(s: Snapshot, r: Reservation, receipt: Receipt) {
-  const requests = s.comments.filter((c) => c.kind !== "copy")
+  const requests = candidates(s)
   const c = requests[0]
   if (
     requests.length !== 1 ||
@@ -118,7 +124,7 @@ export class RequestStore {
   reserve(s: Snapshot, generation: number) {
     const { current: c, latest } = s.input.evidence
     const k = key(c)
-    if (!generation || this.#locks.get(k) !== generation || this.#records.has(k) || !eligible(s) || s.comments.some((c) => c.kind !== "copy") || !baseline(s)) return false
+    if (!generation || this.#locks.get(k) !== generation || this.#records.has(k) || !eligible(s) || candidates(s).length || !baseline(s)) return false
     const { repoId, pr, head, ancestor } = c
     this.#records.set(k, {
       generation,
@@ -146,7 +152,7 @@ export class RequestStore {
       !sameOwner(r.owner, latest) ||
       r.scope.ancestor !== c.ancestor ||
       !eligible(s) ||
-      s.comments.some((c) => c.kind !== "copy") ||
+      candidates(s).length ||
       s.movement !== r.movement ||
       c.base !== r.base ||
       c.baseBranch !== r.baseBranch ||
@@ -186,7 +192,7 @@ export class RequestStore {
       const changes = rows.map((row) => ({ ...row, scope: row.scope === undefined ? r.scope : row.scope }))
       const linked = structuredClone(e)
       linked.attempts[0].published.requestId = r.receipt.id
-      linked.request = { ...s.comments.find((c) => c.kind === "request")!, before: r.before, state: "confirmed", changes }
+      linked.request = { ...candidates(s)[0], before: r.before, state: "confirmed", changes }
       return judgeFallbackReview(pr, trust, linked)
     } catch {
       return blocked("요청 이력을 확인할 수 없다")
