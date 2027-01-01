@@ -1,4 +1,4 @@
-import { inquiryKey, type Inquiries } from "../../../../../modules/work-board/view/inquiry.ts"
+import { detachedInquiries, inquiryKey, type Inquiries } from "../../../../../modules/work-board/view/inquiry.ts"
 import { unmappedWorkers, workerRowsFor } from "../../../../../modules/work-board/workers.ts"
 import { waitCauses, waitCauseGroups } from "../../../../../modules/work-board/wait-reasons.ts"
 import { rowViews } from "../../../../../modules/work-board/pr-rows.ts"
@@ -345,6 +345,7 @@ export async function panelView(target: PanelTarget, now = Date.now(), provided?
       if (rows[key]) inquiries[alias] = rows[key]
       return alias
     }
+    for (const key of detachedInquiries(rows)) expose(key)
     const independent = unmappedWorkers(source.items, observed.active)
     independent.forEach((w, i) => expose(inquiryKey("loose", w.id), inquiryKey("loose", i)))
     for (const [index, item] of source.items.entries()) {

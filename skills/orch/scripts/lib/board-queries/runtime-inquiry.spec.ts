@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test"
 import { inquiryKey, inquiryWindow } from "../../../../../modules/work-board/view/inquiry.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { repoGit } from "../../../tests/helpers/repo-git.ts"
-import { readRequestStrict } from "../coordinator/requests.ts"
+import { answerRequest, readRequestStrict } from "../coordinator/requests.ts"
 import { withOutside } from "../github/outside.ts"
 import { inquiryList, submitInquiry } from "./runtime-inquiry.ts"
 
@@ -20,6 +20,7 @@ async function fixture(
     sent: string[][]
     runs: string[]
     live: Int32Array
+    revoke: (dir: string) => void
     cancel: () => void
   }) => void,
 ) {
@@ -53,7 +54,8 @@ async function fixture(
     writeFileSync(board, JSON.stringify({ items: dir === root ? [item] : [] }))
     return { root: dir, runs: dir === root ? ["local"] : runs, label: "저장소", access: { board, owner: dir, home: dir, identity: ["1"], ownerIdentity: ["1"] } }
   })
-  const inspect = () => ({ ok: true as const, repos })
+  const denied = new Set<string>()
+  const inspect = () => ({ ok: true as const, repos: repos.filter((r) => !denied.has(r.root)) })
   const live = new Int32Array(new SharedArrayBuffer(4))
   const scope = { root, selection: "창", workspaceId: "here", live }
   const sent: string[][] = []
@@ -68,6 +70,9 @@ async function fixture(
         live,
         read: () => inquiryList(scope, inspect),
         click: (token) => submitInquiry(scope, { token }, inspect),
+        revoke: (dir) => {
+          denied.add(dir)
+        },
         cancel: () => {
           enabled = false
         },
@@ -180,3 +185,35 @@ test("열린 PR과 같은 PR의 막힘은 각 항목에 따로 접수하고 원�
       assert.equal(sent.length, 2)
     })
   }))
+
+for (const remote of [false, true])
+  test(remote ? "연결 카드 삭제 뒤 원래 PR 문의만 보이고 대상 저장소 권한을 잃으면 숨긴다" : "카드가 사라져도 문의 번호로 답을 읽고 동명 카드와 섞지 않으며 원본 권한을 잃으면 숨긴다", async (t) =>
+    fixture(t, ({ root, other, read, click, sent, revoke }) => {
+      const owner = remote ? other : root
+      const title = "발신 전용 제목"
+      const key = remote ? inquiryKey("linked", "task", "one", 7, other) : inquiryKey("item", "task", "2026-01-01T00:00:00Z", title)
+      assert.ok(click(read()[key].token!))
+      const board = join(root, ".orch/board.json")
+      writeFileSync(board, '{"items":[]}')
+      const detached = () =>
+        Object.entries(read())
+          .filter(([key]) => JSON.parse(key)[0] === "receipt")
+          .map(([, row]) => row)
+      assert.match(detached()[0]?.text ?? "", /R1 · 접수/)
+      assert.equal(detached()[0].token, undefined)
+      assert.ok(
+        answerRequest(owner, 1, "done", null, remote ? "remote" : "local", new Date().toISOString(), {
+          scopeVersion: 1,
+          result: { merged_prs: [], deployment: "not_required", summary: "이전 문의 답변" },
+          knowledge: { mode: "auto" },
+        }).ok,
+      )
+      const createdAt = "2027-01-01T00:00:00Z"
+      writeFileSync(board, JSON.stringify({ items: [{ id: "task", createdAt, title, status: "doing", details: ["1. 확인"] }] }))
+      assert.match(detached()[0]?.text ?? "", /R1 · 답변 · 이전 문의 답변/)
+      assert.equal(read()[inquiryKey("item", "task", createdAt, title)].text, undefined)
+      revoke(owner)
+      assert.doesNotMatch(JSON.stringify(read()), /이전 문의 답변/)
+      assert.equal(sent.length, 1)
+    }),
+  )

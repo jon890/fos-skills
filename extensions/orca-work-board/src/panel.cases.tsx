@@ -1150,7 +1150,10 @@ for (const status of ["doing", "wait"])
                     sources: {},
                     attention: [],
                     cards: [{ id: "one", status, title: "상품 확인", parts: [], summary: "배포 대기" }],
-                    inquiries: { [JSON.stringify(["item", "one"])]: calls.length ? { text: "R1 · 답변 · 검사 중" } : { action: "ask", token } },
+                    inquiries: {
+                      [JSON.stringify(["receipt", "old", 2])]: { text: "이전 카드 R2 · 답변 · 정리 중" },
+                      [JSON.stringify(["item", "one"])]: calls.length ? { text: "R1 · 답변 · 검사 중" } : { action: "ask", token },
+                    },
                   }
           return { ok: true as const, generation: "window", version: "v", next: null, text: JSON.stringify(rows) }
         },
@@ -1167,6 +1170,7 @@ for (const status of ["doing", "wait"])
     assert.deepEqual(calls, [{ token, generation: "window" }])
     const tree = JSON.stringify(view.tree())
     assert.ok(tree.includes("남겨 둔 초안") && tree.includes("R1 · 답변 · 검사 중"))
+    assert.ok(tree.includes("이전 카드 R2 · 답변 · 정리 중"))
     assert.deepEqual(view.errors, [])
     await view.unmount()
   })

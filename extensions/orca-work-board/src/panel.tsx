@@ -2,7 +2,7 @@ import { atom, read, set, Stack, Row, Link, Code, Text, Heading, Button, Textare
 import { boardWindow, type Choice, type Question, type SelectionError } from "../../../modules/work-board/selection.ts"
 import type { ApprovalView, Decision, Proof, Action, Outcome, BoardView, Results, Line, Ref } from "../../../modules/work-board/panel.ts"
 
-import { inquiryWindow, inquiryKey } from "../../../modules/work-board/view/inquiry.ts"
+import { detachedInquiries, inquiryWindow, inquiryKey } from "../../../modules/work-board/view/inquiry.ts"
 import { createMotion } from "../../../modules/work-board/view/activity-frame.ts"
 import { cardSections, pullSection, pullCounts, progressTotals } from "../../../modules/work-board/view/sections.ts"
 import { scheduleDays, visibleSchedules, sortSchedules, scheduleParts, scheduleDetail, scheduleSoon } from "../../../modules/work-board/view/schedules.ts"
@@ -1050,6 +1050,7 @@ function content(view: Rendered, selected: Choice) {
         </Button>
       ) : null}
       {!view.saved ? <Separator /> : null}
+      {detachedInquiries(view.inquiries).map((key) => inquiry(view, key))}
       {!view.saved ? controls.form(selected, view.results) : null}
     </Stack>
   )

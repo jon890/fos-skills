@@ -166,6 +166,12 @@ export type InquiryRow = {
 }
 export type Inquiries = Record<string, InquiryRow>
 export const inquiryKey = (...parts: unknown[]) => JSON.stringify(parts)
+
+// 원본이 사라진 문의만 기존 요청 옆에 표시한다. 같은 번호의 다른 저장소나 동명 카드를 합치지 않는다.
+export function detachedInquiries(rows?: Inquiries) {
+  return Object.keys(rows ?? {}).filter((key) => key.startsWith('["receipt",'))
+}
+
 export const sessionOnly = "이 예약은 세션 안에서만 확인할 수 있습니다."
 export const unavailableInquiry = "원본이나 담당 메인을 확인할 수 없습니다."
 export const changedInquiry = "대상이나 담당 메인이 바뀌었습니다. 새로고침 후 다시 확인해 주세요."

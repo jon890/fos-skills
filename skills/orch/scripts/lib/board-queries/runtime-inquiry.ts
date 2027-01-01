@@ -18,7 +18,7 @@ import type { BoardView } from "../../../../../modules/work-board/panel.ts"
 import { board, clouds } from "../../dashboard/board-data/source.ts"
 import { display, type Target } from "../../dashboard/board-data/live.ts"
 import { pulls } from "../../dashboard/board-data/prs.ts"
-import { inquiryRoot, prefix, receipt, type InquiryInput } from "../coordinator/inquiry-delivery.ts"
+import { isInquiry, inquiryRoot, prefix, receipt, type InquiryInput } from "../coordinator/inquiry-delivery.ts"
 import { deliverInquiry, registerInquiry, deliveryRecords, type RequestRecord } from "../coordinator/requests.ts"
 import { run } from "../proc.ts"
 import { accessible } from "./runtime-request.ts"
@@ -217,6 +217,13 @@ function category(key: string) {
   return ({ linked: "wait", queued: "session", warning: "pr" } as Record<string, string>)[kind] ?? kind
 }
 
+function statusRow(root: string, fromRoot: string, mains: readonly string[], last: RequestRecord, topic: string, context?: string): InquiryRow {
+  const saved = receipt({ root, fromRoot, ticket: { topic } }, last)
+  const show = display({ root, runs: [last.to_run, ...mains] }, [fromRoot])
+  const state = saved.state === "uncertain" ? "전달 확인 중" : saved.state === "reserved" ? "전달 대기" : labels[last.state]
+  return { context, receipt: { ...saved, topic: hash(topic), toRun: hash(saved.toRun) }, text: [context, last.id, state, show(last.reason), show(last.result?.summary)].filter(Boolean).join(" · ") }
+}
+
 function bind(scope: Scope, candidate: Candidate, records: RequestRecord[], inspect: typeof runtimeSource) {
   const { now, root, key } = candidate
   const topic = inquiryTopic(now)
@@ -230,10 +237,7 @@ function bind(scope: Scope, candidate: Candidate, records: RequestRecord[], insp
   const row: InquiryRow = { context }
   let previous = 0
   if (last && saved) {
-    row.receipt = { ...saved, topic: hash(topic), toRun: hash(saved.toRun) }
-    const show = display({ root, runs: [last.to_run, ...now.mains] }, [fromRoot])
-    const state = saved.state === "uncertain" ? "전달 확인 중" : saved.state === "reserved" ? "전달 대기" : labels[last.state]
-    row.text = [context, last.id, state, show(last.reason), show(last.result?.summary)].filter(Boolean).join(" · ")
+    Object.assign(row, statusRow(root, fromRoot, now.mains, last, topic, context))
     previous = saved.state === "closed" ? saved.number : saved.previous
     if (saved.state === "delivered") return { row }
   }
@@ -265,6 +269,41 @@ function bind(scope: Scope, candidate: Candidate, records: RequestRecord[], insp
   }
 }
 
+// 카드가 사라지면 보관 전인 마지막 문의만 번호로 찾는다. 저장된 대상은 양쪽 실경로 지문과 접수 키가 일치할 때만 읽는다.
+function addDetached(scope: Scope, inspect: typeof runtimeSource, result: Inquiries) {
+  const registry = inspect()
+  if (!registry.ok || (scope.live && Atomics.load(scope.live, 0) !== 0)) return
+  const allowed = registry.repos.filter((r) => r.access && registry.repos.filter((other) => other.root === r.root).length === 1)
+  const fromRoot = scope.root
+  if (!allowed.some((r) => r.root === fromRoot) || !accessible(fromRoot, false)) return
+  const source = inquiryRoot(fromRoot)
+  const attached = new Set(Object.values(result).map((row) => row.receipt?.topic))
+  for (const { root, runs } of allowed) {
+    try {
+      if (!accessible(root, false)) continue
+      const owner = inquiryRoot(root)
+      const seen = new Set<string>()
+      for (const record of deliveryRecords(root, true).sort((a, b) => b.number - a.number)) {
+        if (!isInquiry(record) || record.from.repo !== fromRoot || record.repo !== root) continue
+        try {
+          const subject = JSON.parse(record.body.split("\n")[1]).대상
+          const topic = inquiryTopic({ source, owner, subject })
+          if (!topic || seen.has(topic) || attached.has(hash(topic)) || !record.delivery_id?.startsWith(prefix({ topic }))) continue
+          const show = display({ root, runs: [record.to_run, ...runs] }, [fromRoot])
+          const context = [show(basename(root)), show(record.title)].filter(Boolean).join(" · ")
+          const row = statusRow(root, fromRoot, runs, record, topic, context)
+          seen.add(topic)
+          result[inquiryKey("receipt", hash(topic), record.number)] = row
+        } catch {
+          continue
+        }
+      }
+    } catch {
+      continue
+    }
+  }
+}
+
 export function inquiryList(scope: Scope, inspect = runtimeSource, seed?: Seed): Inquiries {
   const result: Inquiries = {}
   try {
@@ -284,6 +323,7 @@ export function inquiryList(scope: Scope, inspect = runtimeSource, seed?: Seed):
         result[key] = { text: "접수 이력을 확인할 수 없습니다." }
       }
     }
+    addDetached(scope, inspect, result)
   } catch {
     return {}
   }

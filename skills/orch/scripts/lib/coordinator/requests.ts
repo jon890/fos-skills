@@ -166,7 +166,7 @@ function checked(repo: string, number: number, r: unknown): RequestRecord {
   return r
 }
 
-export function deliveryRecords(repo: string): RequestRecord[] {
+export function deliveryRecords(repo: string, liveOnly = false): RequestRecord[] {
   const names = requestsDir(repo).read((dir) => (existsSync(dir) ? readdirSync(dir) : []))
   const found = names
     .filter((name) => /^R\d+\.json$/.test(name))
@@ -175,6 +175,7 @@ export function deliveryRecords(repo: string): RequestRecord[] {
       if (!record) throw new Error(`요청 기록을 읽지 못했다: ${name}`)
       return record
     })
+  if (liveOnly) return found
   const live = new Set(found.map((record) => record.id))
   const closed = Object.entries(readArchive(repo)).filter(([id]) => !live.has(id))
   return [...found, ...closed.map(([id, record]) => checked(repo, Number(id.slice(1)), record))]

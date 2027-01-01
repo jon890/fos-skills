@@ -1,4 +1,4 @@
-import { inquiryWindow } from "../../../modules/work-board/view/inquiry.ts"
+import { detachedInquiries, inquiryWindow } from "../../../modules/work-board/view/inquiry.ts"
 import type { paneCommand } from "../bin/runtime.ts"
 import type { Reply, Submission } from "../../../modules/work-board/selection.ts"
 
@@ -49,7 +49,18 @@ export function runtimePane(call, invalidate, toast) {
       networkPending = false
       if (!readingPrs && data?.selection && next.selection === data.selection && data.choice.version === next.choice.version) {
         for (const [key, row] of Object.entries(data.inquiries ?? {})) {
-          if (["pr", "warning"].includes(JSON.parse(key)[0])) next.inquiries[key] = row
+          if (!["pr", "warning"].includes(JSON.parse(key)[0])) continue
+          if (!row.receipt) {
+            next.inquiries[key] = row
+            continue
+          }
+          const receiptKey = detachedInquiries(next.inquiries).find((k) => next.inquiries[k].receipt?.topic === row.receipt?.topic)
+          if (!receiptKey) continue
+          const current = next.inquiries[receiptKey]
+          if (current.receipt?.version === row.receipt.version && current.receipt.number === row.receipt.number) {
+            next.inquiries[key] = row
+            delete next.inquiries[receiptKey]
+          }
         }
       }
       if (data && data.choice.key !== next.choice.key) {
@@ -115,6 +126,7 @@ export function runtimePane(call, invalidate, toast) {
         [r.request, r.title, r.delivery === "delivered" ? states[r.state] : r.delivery === "checking" ? "전달 확인 중" : "전달 대기", r.reason, r.result?.summary].filter(Boolean).join(" · "),
       ),
     )
+    request.push(...detachedInquiries(snapshot.inquiries).flatMap(inquiry))
     request.push(line("request-target", label + " · 새 작업"))
     if (busy || awaitingNumbers) request.push(line("request-busy", "처리 중이에요"))
     else if (consent && pending) {

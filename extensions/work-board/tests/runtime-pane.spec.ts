@@ -399,7 +399,13 @@ for (const status of ["doing", "wait"])
         if (!args.some((a) => a.endsWith("/runtime.ts"))) return live(args)
         const command = JSON.parse(args.at(-1)!)
         if (command.verb === "read")
-          return { stdout: JSON.stringify({ ...snapshot(), selection: "window", inquiries: { [key]: sent.length ? { text: "R1 · 답변 · 검사 중" } : { action: "ask", token } } }) }
+          return {
+            stdout: JSON.stringify({
+              ...snapshot(),
+              selection: "window",
+              inquiries: { [JSON.stringify(["receipt", "old", 2])]: { text: "이전 카드 R2 · 답변 · 정리 중" }, [key]: sent.length ? { text: "R1 · 답변 · 검사 중" } : { action: "ask", token } },
+            }),
+          }
         sent.push(command)
         return { stdout: '{"ok":true}' }
       },
@@ -419,7 +425,10 @@ for (const status of ["doing", "wait"])
     await Promise.all([press(person), press(person)])
     await pane.flush()
     assert.deepEqual(sent, [{ verb: "inquiry", input: { token } }])
-    assert.match(textOf(byKey(await pane.render(), "item-one")), /R1 · 답변 · 검사 중/)
+    const after = await pane.render()
+    assert.match(textOf(byKey(after, "item-one")), /R1 · 답변 · 검사 중/)
+    assert.doesNotMatch(textOf(byKey(after, "item-one")), /이전 카드/)
+    assert.match(textOf(after), /이전 카드 R2 · 답변 · 정리 중/)
     assert.deepEqual(pane.state.filled, [])
     await pane.close()
   })
