@@ -102,7 +102,7 @@ export { itemProgress, openPrRowTexts, parseStep, prRowsAfter, stepBody, stepPro
 //      진행 중(doing) 항목들의 끝낸 단계 합 / 전체 단계 합을 전체 진행률로 그린다.
 //      진행 중과 대기 항목은 접혀 제목, 막대 줄(대기 이유나 작업 중, 「자세히」), 「▶ 지금 단계」 만 보인다. 「자세히」 를 누르면 담당, PR, 단계, worker, 클라우드를 펼치고,
 //      그 안의 요약 줄(「끝낸 단계 n개」, 「남은 단계 n개」, 「✓ 끝난 worker N」, 「☁ 클라우드 N개」)을 누르면 그 목록만 펼친다.
-//      완료 칸은 기본으로 접혀 있고 눌러서 펼치고 접는다. 펼친 줄의 끝낸 줄은 취소선으로 보인다.
+//      완료 카드는 그리지 않는다. 진행 중인 카드 안의 끝낸 단계는 따로 연다.
 //   2. 실제 상태: orca orchestration(이 세션이 묶인 run 의 worker 와 답을 기다리는 질문)과 gh(열린 PR, CI).
 //      결정 필요 상자에는 worker 의 question 과 escalation 가운데 사용자 결정만 넣는다. Orca 자동 알림(autoAlertKind)은 빼고,
 //      그 worker 의 줄에 상태로 붙인다(docs/features/board/board-decision-box/spec.md).
@@ -446,7 +446,7 @@ export function prFor(worker, prs) {
 const ROLE_LABELS = { impl: "구현", follow: "후속", review: "리뷰", verify: "검증" }
 
 // 살아 있는 worker 를 막대 줄의 「확인할 worker」 로 셀 항목(항목에서 worker 배열로). worker 마다 셀 항목을 여기서만 정한다.
-// 1. 보이는 항목의 작업 중 줄에 있으면 그 항목이다. 완료 칸의 항목은 접혀 있어 보이지 않는다
+// 1. 보이는 항목의 작업 중 줄에 있으면 그 항목이다. 완료 항목은 보이지 않는다
 // 2. 끝난 줄의 dispatch 면 일을 마친 worker 다. dispatch 가 열린 채 남거나 뒤에 알림이 와도 세지 않는다
 // 3. 그 밖에는 앞 일을 이어 맡은 worker 다. 같은 워크트리의 끝난 줄이 있는 진행 중이나 대기 항목 가운데 가장 늦게 끝난 하나에 센다
 // cloudRows 는 완료로 적혔어도 클라우드가 일해 진행 중에 보이는 항목을 가린다
