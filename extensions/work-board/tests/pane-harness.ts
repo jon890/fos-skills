@@ -2,11 +2,11 @@
 // register.js 의 상태는 모듈에 남으므로 부를 때마다 새 모듈로 불러온다
 type Element = { type: string; props: Record<string, any> }
 type Answer = { exitCode?: number; stdout?: string; stderr?: string }
-type Options = { files?: Record<string, string | (() => string)>; run?: (argv: string[]) => Answer | null | undefined | Promise<Answer | null | undefined>; visible?: boolean }
+type Options = { schedules?: object[]; files?: Record<string, string | (() => string)>; run?: (argv: string[]) => Answer | null | undefined | Promise<Answer | null | undefined>; visible?: boolean }
 
 let loaded = 0
 
-export async function paneHarness({ files = {}, run, visible = false }: Options = {}) {
+export async function paneHarness({ schedules, files = {}, run, visible = false }: Options = {}) {
   const { register } = await import("../hooks/register.js?pane=" + ++loaded)
   const hooks = new Map<string, Function>()
   const timers: { ms: number; fn: Function }[] = []
@@ -31,7 +31,7 @@ export async function paneHarness({ files = {}, run, visible = false }: Options 
     plugin: { root: "/plugin", name: "fos-skills" },
     session: { root: async () => "/repo", cwd: async () => "/repo" },
     env: { get: async () => "1" },
-    state: { get: async () => ({ value: undefined }), set: async () => ({ isSet: true }) },
+    state: { get: async (ref) => ({ value: ref.key === "board-schedules" ? schedules : undefined }), set: async () => ({ isSet: true }) },
     clock: {
       now: async () => state.at,
       every: (ms: number, fn: Function) => void timers.push({ ms, fn }),

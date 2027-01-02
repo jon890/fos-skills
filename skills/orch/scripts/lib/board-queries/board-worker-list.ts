@@ -36,7 +36,7 @@ function isLiveWorker(value: unknown): value is WorkerRow {
   return (w.outcome === undefined || !ENDED_OUTCOME.has(w.outcome)) && w.state !== "abandoned"
 }
 
-function boardWorkers(workers: readonly unknown[]) {
+export function boardWorkers(workers: readonly unknown[]) {
   return workers.filter(isLiveWorker).map((w) => {
     const tree = (w.resource && w.resource.worktreeId) || w.workspace || ""
     const path = tree.includes("::") ? (tree.split("::").pop() ?? "") : tree

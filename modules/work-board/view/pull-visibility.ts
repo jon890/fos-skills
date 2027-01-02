@@ -1,4 +1,4 @@
-import { ownPrs, prNumbers } from "../pulls.ts"
+import { longStuckText, prGroup, prMovedAt, ownPrs, prNumbers } from "../pulls.ts"
 import { prRowsOf } from "../pr-rows.ts"
 
 type Pull = { number: number; draft?: boolean; merge?: string; review?: string; failed?: readonly string[]; fail?: number; url?: string }
@@ -7,6 +7,11 @@ type Pull = { number: number; draft?: boolean; merge?: string; review?: string; 
 export function detailReason(pr: Pull): string {
   if (pr.failed?.length || (pr.fail ?? 0) > 0 || pr.review === "CHANGES_REQUESTED" || pr.review === "REVIEW_REQUIRED") return ""
   return [pr.draft ? "초안" : "", pr.merge === "DIRTY" ? "코드 충돌" : ""].filter(Boolean).join(" · ")
+}
+
+export function isStuckPull(pr, status, view, now) {
+  const at = prMovedAt(pr, view)
+  return !detailReason(pr) && prGroup(pr, status) === "fail" && !!longStuckText("PR", [at], now)
 }
 
 export function pullDetails(item: Record<string, unknown>, pulls: readonly Pull[], root: string, repo: string | null) {

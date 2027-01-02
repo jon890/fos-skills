@@ -1,3 +1,4 @@
+import { isInquiry } from "../coordinator/inquiry-delivery.ts"
 import { accessSync, constants, readdirSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { SelectionError, Submission } from "../../../../../modules/work-board/selection.ts"
@@ -30,7 +31,7 @@ function receipt(r: RequestRecord) {
 }
 
 // 조회 스레드와 달리 호출자 환경에 다른 저장소의 ORCH_DIR이 남아 있을 수 있다.
-function accessible(root: string, write: boolean) {
+export function accessible(root: string, write: boolean) {
   try {
     const home = orchDir(root)
     if (home !== orchDir(root, "")) return false
@@ -59,7 +60,7 @@ export function requestHistory(root: string) {
 export function retryPanel(root: string, id: string, main: string | undefined) {
   if (!main || !accessible(root, true)) return false
   const prior = readDelivery(root, { repo: root, run: null, id })
-  if (!prior?.panel_notice || prior.to_run !== main) return false
+  if (!prior?.panel_notice || isInquiry(prior) || prior.to_run !== main) return false
   return !!retryDelivery(root, prior.number, main).record
 }
 

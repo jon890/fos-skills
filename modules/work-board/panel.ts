@@ -1,6 +1,7 @@
 import type { SelectionError, Submission, Reply, ReplyReceipt, Question } from "./selection.ts"
 
 export type Line = {
+  inquiry?: string
   label: string
   tone: "accent" | "warning" | "success" | "danger" | "neutral"
   title: string
@@ -23,6 +24,7 @@ export type Results = {
 }
 export type OpenPull = Line & { number: number; failedCheck?: boolean; author: string; pending: number; status: import("./view/sections.ts").Status }
 export type BoardView = Results & {
+  inquiries?: import("./view/inquiry.ts").Inquiries
   gaps?: import("./view/index.ts").LookupGap[]
   loose?: { name: string; working: boolean; answering: boolean }[]
   cloud?: { counts: string[]; rows: Line[] }

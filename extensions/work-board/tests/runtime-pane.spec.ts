@@ -383,3 +383,142 @@ for (const rejected of [true, false])
     await pane.flush()
     assert.deepEqual(calls[1], rejected ? { key: "repo", version: "v2", card, id: "b", attempt: "c", body: "모레" } : calls[0])
   })
+
+for (const status of ["doing", "wait"])
+  test(`${status === "doing" ? "진행" : "대기"} 카드에서 두 번 눌러도 한 번만 문의하고 같은 카드에서 답을 읽는다`, async () => {
+    const item = { id: "one", status, title: "상품 확인", createdAt: "2027-01-01T00:00:00Z", details: ["1. 배포 대기"] }
+    const key = JSON.stringify(["item", item.id, item.createdAt, item.title])
+    const token = "item_" + "a".repeat(64)
+    const sent: unknown[] = []
+    const live = liveRun({})
+    const pane = await paneHarness({
+      visible: true,
+      files: { "/repo/board.json": JSON.stringify({ items: [item] }) },
+      schedules: [{ id: "alarm", cron: "* * * * *", prompt: "알람", next: Date.parse("2026-11-20T02:00:00Z"), expires: null }],
+      run: (args) => {
+        if (!args.some((a) => a.endsWith("/runtime.ts"))) return live(args)
+        const command = JSON.parse(args.at(-1)!)
+        if (command.verb === "read")
+          return {
+            stdout: JSON.stringify({
+              ...snapshot(),
+              selection: "window",
+              inquiries: { [JSON.stringify(["receipt", "old", 2])]: { text: "이전 카드 R2 · 답변 · 정리 중" }, [key]: sent.length ? { text: "R1 · 답변 · 검사 중" } : { action: "ask", token } },
+            }),
+          }
+        sent.push(command)
+        return { stdout: '{"ok":true}' }
+      },
+    })
+    await pane.start()
+    await pane.open()
+    let tree = await pane.render()
+    assert.match(textOf(tree), /이 예약은 세션 안에서만/)
+    assert.equal(sent.length, 0)
+    if (status === "wait") {
+      byKey(tree, "wait-open")!.props.onPress()
+      tree = await pane.render()
+    }
+    const press = byKey(tree, "inquiry-" + key)!.props.onPress
+    press({ origin: { kind: "plugin" } })
+    assert.equal(sent.length, 0)
+    await Promise.all([press(person), press(person)])
+    await pane.flush()
+    assert.deepEqual(sent, [{ verb: "inquiry", input: { token } }])
+    const after = await pane.render()
+    assert.match(textOf(byKey(after, "item-one")), /R1 · 답변 · 검사 중/)
+    assert.doesNotMatch(textOf(byKey(after, "item-one")), /이전 카드/)
+    assert.match(textOf(after), /이전 카드 R2 · 답변 · 정리 중/)
+    assert.deepEqual(pane.state.filled, [])
+    await pane.close()
+  })
+
+for (const recover of [false, true])
+  test(recover ? "PR 조회 실패 뒤 처음 받은 빈 목록에서도 마지막 답을 복원한다" : "마지막 열린 PR이 닫히면 같은 버전의 답을 사라진 PR 대신 문의 번호로 표시한다", async () => {
+    const url = "https://github.com/example/first/pull/7"
+    const prs = [{ url, number: 7, title: "상품", mergeStateStatus: "CLEAN", statusCheckRollup: [] }]
+    const live = liveRun({ prs })
+    let offline = false
+    let reads = 0
+    const row = { text: "R1 · 답변 · 처리했습니다", receipt: { topic: "pr", number: 1, version: 3, state: "closed", previous: 0, toRun: "m" } }
+    const pane = await paneHarness({
+      visible: true,
+      files: { "/repo/board.json": '{"items":[]}' },
+      run: (args) => {
+        if (args.at(-1) === "prs" && offline) return { exitCode: 1, stderr: "timeout" }
+        if (!args.some((a) => a.endsWith("/runtime.ts"))) return live(args)
+        const command = JSON.parse(args.at(-1)!)
+        if (command.network) reads++
+        const key = command.network && prs.length ? ["pr", url] : ["receipt", "pr", 1]
+        return { stdout: JSON.stringify({ ...snapshot(), selection: "window", inquiries: { [JSON.stringify(key)]: row } }) }
+      },
+    })
+    await pane.start()
+    await pane.open()
+    assert.match(textOf(await pane.render()), /처리했습니다/)
+    const before = reads
+    if (recover) {
+      offline = true
+      pane.state.at += 300000
+      await pane.tick(5000)
+      offline = false
+      await pane.typed()
+    }
+    prs.pop()
+    pane.state.at += 300000
+    await pane.tick(5000)
+    await pane.tick(60000)
+    assert.ok(reads > before)
+    assert.match(textOf(await pane.render()), /처리했습니다/)
+    await pane.close()
+  })
+
+test("클라우드가 충돌 수정을 시작하면 다음 GitHub 조회 전후 모두 막힘 답을 문의 번호에 한 번만 남긴다", async () => {
+  const url = "https://example.invalid/o/r/pull/7"
+  const updatedAt = "2025-01-01T00:00:00Z"
+  const live = liveRun({ prs: [{ url, number: 7, title: "배송", updatedAt, mergeStateStatus: "DIRTY", reviewDecision: "CHANGES_REQUESTED", statusCheckRollup: [] }] })
+  const row = { text: "R7 · 답변 · 원인 파악", receipt: { topic: "warning7", number: 7, version: 3, state: "closed", previous: 0, toRun: "m" } }
+  let fixing = false,
+    reads = 0
+  const pane = await paneHarness({
+    visible: true,
+    files: { "/repo/board.json": '{"items":[]}' },
+    run: (args) => {
+      if (args.some((a) => a.endsWith("/cloud-sessions.ts")))
+        return {
+          stdout: JSON.stringify({
+            sessions: fixing ? [{ id: "s", state: "pr-open", title: "충돌 수정", pr: 7, startedAt: updatedAt, problems: { conflict: { state: "sent", at: updatedAt } } }] : [],
+            waits: [],
+          }),
+        }
+      if (!args.some((a) => a.endsWith("/runtime.ts"))) return live(args)
+      const command = JSON.parse(args.at(-1)!)
+      if (command.network) reads++
+      const attached = command.network && !fixing
+      const key = attached ? ["warning", url] : ["receipt", "warning7", 7]
+      return { stdout: JSON.stringify({ ...snapshot(), selection: "window", inquiries: { [JSON.stringify(key)]: attached ? { ...row, action: "ask", token: "pr_" + "b".repeat(64) } : row } }) }
+    },
+  })
+  await pane.start()
+  await pane.open()
+  const before = textOf(await pane.render())
+  assert.match(before, /막힌 PR #7/)
+  assert.match(before, /확인 요청/)
+  assert.equal(before.split("원인 파악").length, 2)
+  const count = reads
+  fixing = true
+  pane.state.at += 45000
+  await pane.tick(45000)
+  assert.equal(reads, count)
+  const verify = async () => {
+    const text = textOf(await pane.render())
+    assert.doesNotMatch(text, /막힌 PR #7|확인 요청/)
+    assert.equal(text.split("R7 · 답변 · 원인 파악").length, 2)
+  }
+  await verify()
+  pane.state.at += 300000
+  await pane.tick(5000)
+  assert.ok(reads > count)
+  await verify()
+  await pane.close()
+})
