@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe } from "node:test"
+import { isDeepStrictEqual } from "node:util"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { GITHUB_PR_FILES_MAX } from "../lib/pr/pr-files.ts"
 import { claimBody } from "../lib/distribution/claims.ts"
@@ -246,6 +247,19 @@ type TickSetup = {
   queueOutput?: string
 }
 
+const uptimeCommand = ["/usr/bin/perl", "-T", "-MTime::HiRes", "-e", "print Time::HiRes::clock_gettime(Time::HiRes::CLOCK_UPTIME_RAW())"]
+
+function macClock(argv: string[]): RunResult | undefined {
+  return isDeepStrictEqual(argv, uptimeCommand) ? result(0, "100") : undefined
+}
+
+test("macOS 시계 대역은 CLOCK_UPTIME_RAW 조회만 처리하고 다른 명령은 거부하도록 넘긴다", () => {
+  assert.deepEqual(macClock([...uptimeCommand]), result(0, "100"))
+  assert.equal(macClock([...uptimeCommand, "extra"]), undefined)
+  assert.equal(macClock([...uptimeCommand.slice(0, -1), "print 1"]), undefined)
+  assert.equal(macClock(["perl", ...uptimeCommand.slice(1)]), undefined)
+})
+
 async function loop(extra: TickSetup = {}, targetRepo = repo): Promise<{ status: number; output: string }> {
   writeGithub()
   const launch: DetachedLauncher = async (argv, cwd, fd) => {
@@ -266,6 +280,7 @@ async function loop(extra: TickSetup = {}, targetRepo = repo): Promise<{ status:
           cwd: tmp,
           now: clock,
           gitRunner: diffGit,
+          extra: macClock,
           ps: () => {
             const file = join(tmp, "ps-lines.txt")
             const lines = existsSync(file) ? readFileSync(file, "utf8") : ""
