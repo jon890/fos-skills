@@ -88,6 +88,10 @@ test("도중에 바뀐 조각을 버리고 연결 복구 때 완료 기록을 �
   await view.unmount()
 })
 
+function assertNoRefreshHelp(frame: string) {
+  assert.ok(!/창 숨김|유휴 상태|자동 조회가 계속|새로고침으로 바로 확인/.test(frame), "보드에 자동 조회 안내가 보입니다.")
+}
+
 test("열린 메인이 없으면 조회 실패와 구별하고 현재 공간의 열린 메인만 자동 선택한다", async () => {
   let connected = true
   let open: string[] = []
@@ -122,6 +126,7 @@ test("열린 메인이 없으면 조회 실패와 구별하고 현재 공간의 
   const update = () => view.post("board.changed", null)
   const empty = "열린 메인이 없습니다. 저장소에서 메인을 열어 주세요."
   assert.ok(view.find({ text: empty }))
+  assertNoRefreshHelp(JSON.stringify(view.tree()))
   assert.ok(!JSON.stringify(view.tree()).includes("닫힌 곳"))
   connected = false
   await update()
@@ -159,7 +164,7 @@ test("열린 메인이 없으면 조회 실패와 구별하고 현재 공간의 
   await view.unmount()
 })
 
-test("목록과 작업을 기다릴 때는 빈 안내를 숨기고 전환 뒤 늦게 온 작업과 입력을 버린다", async () => {
+test("조회 중과 정상·오류 화면에서 자동 조회 안내를 숨기고 전환 뒤 늦게 온 작업과 입력을 버린다", async () => {
   function deferred<T>() {
     let resolve!: (value: T) => void
     const promise = new Promise<T>((done) => {
@@ -243,6 +248,7 @@ test("목록과 작업을 기다릴 때는 빈 안내를 숨기고 전환 뒤 �
     await view.post("board.changed", null)
     assert.ok(view.find({ text: "연결을 확인할 수 없습니다. 다시 시도합니다." }))
     assert.ok(!view.find({ text: "갱신 중" }) && !view.find({ text: "나 내역" }))
+    frames.forEach(assertNoRefreshHelp)
     assert.deepEqual(view.errors, [])
   } finally {
     clearTimeout(timer)
