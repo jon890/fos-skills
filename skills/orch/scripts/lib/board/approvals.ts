@@ -215,15 +215,18 @@ export function keepPreview(repo: string, id: string, source: string, asked: str
 export const RUNTIME_ORIGIN = "board-runtime"
 
 export function readSignal(entry: Approval): CheckFacts["message"] {
-  if (entry.press?.origin === RUNTIME_ORIGIN) {
-    const receipt = entry.press.action === "approve" && readPressSignal(entry)
-    return receipt ? { found: true, sender: receipt.sender } : { found: false }
+  if (entry.press?.action !== "approve") return { found: false }
+  // 기존 창은 첫 조회의 짧은 응답을 그대로 대조한다. 범위를 넓힐 때는 전체 신호를 검증한다.
+  for (const { messages, full } of pressInbox(entry, entry.press.origin === RUNTIME_ORIGIN)) {
+    if (full) {
+      const receipt = matchPressSignal(entry, messages)
+      if (receipt) return { found: true, sender: receipt.sender }
+      continue
+    }
+    const message = messages.find((m) => isObject(m) && signalMatches(payloadOf(m), entry))
+    if (isObject(message)) return { found: true, sender: senderOf(message) }
   }
-  // inbox 는 최신 메시지부터 돌려준다(core/message-fields.ts 의 실측). 이미 읽은 신호도 소비 없이 읽는다.
-  const result = orcaJson<{ messages?: unknown }>(["orchestration", "inbox", "--terminal", `run:${entry.run}`, "--limit", "200"])
-  if (!result.ok || !Array.isArray(result.data?.messages)) return { found: false }
-  const message = result.data.messages.find((m) => isObject(m) && signalMatches(payloadOf(m), entry))
-  return isObject(message) ? { found: true, sender: senderOf(message) } : { found: false }
+  return { found: false }
 }
 
 const PRESS_INBOX_TIMEOUT_MS = 10_000
@@ -236,21 +239,40 @@ const PRESS_SIGNALS: Record<PressAction, { type: string; title: string }> = {
 }
 const pressSubject = (entry: Approval, action: PressAction): string => `${PRESS_SIGNALS[action].title} ${entry.id} ${entry.version}`
 
-// 누름의 신호가 올린 Run 의 메일함에 도착했는지. 없거나 메일함을 읽지 못하면 null 이다. messageId 를 주면 그 메시지만 본다
-export function readPressSignal(entry: Approval, messageId?: string): { id: string; sender: string } | null {
+function* pressInbox(entry: Approval, full: boolean) {
+  // 최근 신호는 한 번에 찾는다. 첫 조회가 꽉 찼을 때만 같은 시간 한도 안에서 한 번 더 찾는다.
+  const deadline = performance.now() + PRESS_INBOX_TIMEOUT_MS
+  for (const limit of [200, 1000]) {
+    const timeoutMs = Math.ceil(deadline - performance.now())
+    if (timeoutMs <= 0) return
+    const result = orcaJson<{ messages?: unknown }>(["orchestration", "inbox", "--terminal", `run:${entry.run}`, "--limit", String(limit), ...(full ? ["--full"] : [])], { timeoutMs })
+    if (!result.ok || !Array.isArray(result.data?.messages)) return
+    yield { messages: result.data.messages as unknown[], full }
+    if (result.data.messages.length < limit) break
+    full = true
+  }
+}
+
+function matchPressSignal(entry: Approval, messages: unknown[], messageId?: string) {
   const press = entry.press
   if (!press) return null
-  const result = orcaJson<{ messages?: unknown }>(["orchestration", "inbox", "--terminal", `run:${entry.run}`, "--limit", "200", "--full"], {
-    timeoutMs: PRESS_INBOX_TIMEOUT_MS,
-  })
-  if (!result.ok || !Array.isArray(result.data?.messages)) return null
-  for (const message of result.data.messages) {
+  for (const message of messages) {
     if (!isObject(message) || typeof message.id !== "string" || !message.id || (messageId !== undefined && message.id !== messageId)) continue
     if (message.type !== PRESS_SIGNALS[press.action].type || recipientOf(message) !== `run:${entry.run}` || subjectOf(message) !== pressSubject(entry, press.action)) continue
     const payload = payloadOf(message)
     if (payload.source !== "board-approval" || payload.action !== press.action || payload.id !== entry.id || payload.version !== entry.version || payload.nonce !== press.nonce) continue
     const sender = senderOf(message)
     if (sender) return { id: message.id, sender }
+  }
+  return null
+}
+
+// 누름의 신호가 올린 Run 의 메일함에 도착했는지. 없거나 메일함을 읽지 못하면 null 이다. messageId 를 주면 그 메시지만 본다
+export function readPressSignal(entry: Approval, messageId?: string): { id: string; sender: string } | null {
+  if (!entry.press) return null
+  for (const { messages } of pressInbox(entry, true)) {
+    const receipt = matchPressSignal(entry, messages, messageId)
+    if (receipt) return receipt
   }
   return null
 }

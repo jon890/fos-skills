@@ -1,5 +1,5 @@
 import { confirmation } from "../../../../../../modules/work-board/approval/confirmation.ts"
-import { validateAdd, type Approval } from "../../../core/approvals.ts"
+import { isDeclined, isPending, validateAdd, type Approval } from "../../../core/approvals.ts"
 import { readApprovals, readPressSignal, recordPress, RUNTIME_ORIGIN, type PressRequest } from "../../board/approvals.ts"
 import { approvalRoot } from "../../board/board-file.ts"
 import { orchDir } from "../../paths.ts"
@@ -55,6 +55,12 @@ export function approvalRefusal(root: string, entry: Approval, preview = readPre
   return null
 }
 
+// 끝난 카드의 상태는 전달 증거가 아니다. 결과만 보여 주고 수신함은 다시 읽지 않는다.
+export function pressDelivery(entry: Approval): "confirmed" | "pending" | null {
+  if (!entry.press || !(isPending(entry) || (isDeclined(entry) && !entry.declineHandledAt))) return null
+  return readPressSignal(entry) ? "confirmed" : "pending"
+}
+
 // 호스트가 창마다 하나를 두고 전환과 재접속 때 reset한다. 실제 버튼에서 온 입력인지 호스트가 검사한다.
 export function runtimeApprovals(
   repos: Repos,
@@ -83,7 +89,7 @@ export function runtimeApprovals(
       if (!current(root, scope)) throw new Error("승인 저장소를 확인할 수 없어요")
       const entry = readApprovals(root).entries.find((row) => row.id === id && row.version === version)
       if (!entry || !belongsToRepo(root, entry) || !runs.includes(entry.run)) return null
-      const delivery = !entry.press ? null : readPressSignal(entry) ? "confirmed" : "pending"
+      const delivery = pressDelivery(entry)
       return { state: entry.state, note: entry.note, delivery } as const
     })
     return generation === epoch ? result : ({ ok: false, kind: "changed" } as const)

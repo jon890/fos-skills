@@ -10,7 +10,7 @@ import { test } from "../../../../tests/helpers/repo-path-test.ts"
 import { repoGit } from "../../../../tests/helpers/repo-git.ts"
 import { confirmation } from "../../../../../../modules/work-board/approval/confirmation.ts"
 import { applyAdd, emptyFile } from "../../../core/approvals.ts"
-import { previewSha, readApprovals, updateApprovals } from "../../board/approvals.ts"
+import { previewSha, readApprovals, readSignal, readPressSignal, updateApprovals } from "../../board/approvals.ts"
 import { withRun } from "../../proc.ts"
 import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from "../../cleanup/folder-retention.ts"
 import { readPreview } from "../preview/read.ts"
@@ -54,12 +54,18 @@ async function fixture(t: TestContext, kind: "post" | "real" = "post", body = "�
       inspect,
       () => env.now,
     )
-  const messages: unknown[] = []
+  const messages: Record<string, unknown>[] = []
+  const limits: number[] = []
   const sandbox = (work: () => Promise<void>) =>
     withRun(
       repoGit((args) => {
         const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false })
-        if (args.includes("inbox")) return ok({ messages: env.visible ? messages : [] })
+        if (args.includes("inbox")) {
+          const limit = Number(args[args.indexOf("--limit") + 1])
+          limits.push(limit)
+          if (env.response === "offline") return { code: 1, stdout: "", stderr: "", timedOut: true }
+          return ok({ messages: env.visible ? messages.slice(0, limit) : [] })
+        }
         assert.ok(args.includes("send"), args.join(" "))
         env.sends++
         const arg = (key: string) => args[args.indexOf(key) + 1]
@@ -71,8 +77,85 @@ async function fixture(t: TestContext, kind: "post" | "real" = "post", body = "�
       }),
       work,
     )
-  return { root, ref, repos, inspect, window, env, sandbox, path, entry: () => readApprovals(root).entries[0] }
+  return { root, ref, repos, inspect, window, env, sandbox, messages, limits, path, entry: () => readApprovals(root).entries[0] }
 }
+
+test("최신 승인과 322번째로 밀린 승인 모두 같은 신호로 확인하고 다시 보내지 않는다", async (t) => {
+  const { root, ref, window, env, sandbox, entry, messages, limits } = await fixture(t)
+  await sandbox(async () => {
+    const api = window()
+    assert.equal((await api.press(ref, approve)).card?.delivery, "confirmed")
+    assert.deepEqual(limits, [200])
+    const before = entry()
+    messages.unshift(...Array.from({ length: 321 }, (_, i) => ({ id: "other" + i })))
+    const result = await collectPanel({ root, runs: ["R"] }, "results")
+    assert.equal(result.history[0].pendingDelivery, false)
+    assert.equal(result.history[0].detail, "전달 확인")
+    assert.deepEqual(limits, [200, 200, 1000])
+    assert.equal((await api.read(ref, approve)).data?.delivery, "confirmed")
+    assert.deepEqual(readSignal(before), { found: true, sender: "human" })
+    assert.deepEqual(readSignal({ ...before, press: { ...before.press!, origin: "person" } }), { found: true, sender: "human" })
+    assert.equal(readPressSignal(before, "other"), null)
+    assert.deepEqual(entry(), before)
+    assert.equal(env.sends, 1)
+  })
+})
+
+test("오래된 신호의 수신처나 누름 번호가 다르거나 미전달 또는 조회 실패면 전달과 실행을 확인하지 않는다", async (t) => {
+  const { root, ref, window, env, sandbox, entry, messages, limits } = await fixture(t)
+  await sandbox(async () => {
+    const api = window()
+    await api.press(ref, approve)
+    const [signal] = messages
+    messages.length = 0
+    messages.push(...Array.from({ length: 321 }, (_, i) => ({ id: "other" + i })))
+    messages.push({ ...signal, to_handle: "run:other" }, { ...signal, payload: { ...JSON.parse(String(signal.payload)), nonce: "other" } })
+    const result = await collectPanel({ root, runs: ["R"] }, "results")
+    assert.equal(result.history[0].pendingDelivery, true)
+    assert.deepEqual(readSignal(entry()), { found: false })
+    env.visible = false
+    assert.equal((await api.read(ref, approve)).data?.delivery, "pending")
+    env.visible = true
+    messages.unshift(signal)
+    env.response = "offline"
+    limits.length = 0
+    assert.equal((await api.read(ref, approve)).data?.delivery, "pending")
+    assert.deepEqual(readSignal(entry()), { found: false })
+    assert.deepEqual(limits, [200, 200])
+    assert.equal(env.sends, 1)
+  })
+})
+
+test("사용하거나 취소하거나 교체한 승인은 수신함을 조회하지 않고 결과에만 남긴다", async (t) => {
+  const { root, ref, window, sandbox, limits } = await fixture(t)
+  await sandbox(async () => {
+    const api = window()
+    await api.press(ref, approve)
+    limits.length = 0
+    for (const state of ["used", "cancelled", "replaced"] as const) {
+      updateApprovals(root, (file) => ({ file: { ...file, entries: [{ ...file.entries[0], state }] }, result: null }))
+      const result = await collectPanel({ root, runs: ["R"] }, "results")
+      assert.equal(result.history[0].pendingDelivery, false)
+      assert.doesNotMatch(result.history[0].detail ?? "", /전달/)
+      assert.deepEqual((await api.read(ref, approve)).data, { state, note: null, delivery: null })
+    }
+    assert.deepEqual(limits, [])
+  })
+})
+
+test("거절 신호는 반장이 처리한 뒤에만 전달 확인을 멈춘다", async (t) => {
+  const { root, ref, window, sandbox, limits, env } = await fixture(t)
+  await sandbox(async () => {
+    const api = window()
+    await api.press(ref, { ...approve, action: "decline" })
+    env.visible = false
+    assert.equal((await api.read(ref, approve)).data?.delivery, "pending")
+    updateApprovals(root, (file, now) => ({ file: { ...file, entries: [{ ...file.entries[0], declineHandledAt: now.toISOString() }] }, result: null }))
+    limits.length = 0
+    assert.equal((await api.read(ref, approve)).data?.delivery, null)
+    assert.deepEqual(limits, [])
+  })
+})
 
 test("승인과 수정이 겹쳐도 두 창이 첫 답을 다시 읽고 신호는 한 번만 보낸다", async (t) => {
   const { ref, window, env, sandbox, entry } = await fixture(t)
