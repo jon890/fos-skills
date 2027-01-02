@@ -347,6 +347,43 @@ function gitDiffs(fake: ReturnType<typeof fakeRun>): string[][] {
     .map((call) => call.argv)
 }
 
+async function planLookup(repo: string, memory: MemoryGitHub, options: { retries?: number; retrySeconds?: number } = {}) {
+  const waits: number[] = []
+  const nap = async (seconds: number) => {
+    waits.push(seconds)
+    assert.ok(waits.length <= 2)
+  }
+  const got = await readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: "full", only: ["plan"] }, { ...options, nap }))
+  return { calls: portCalls(memory).filter((method) => method === "pulls.files").length, waits, reasons: got.reasons.map((reason) => reason.text) }
+}
+
+test("PR 파일 조회가 시간 초과되면 설정한 간격 뒤에 전체 목록을 다시 읽는다", async (t) => {
+  const memory = github({}, apiRows(1)).failNext("pulls.files", { kind: "timeout" })
+  assert.deepEqual(await planLookup(setup(t), memory, { retries: 2, retrySeconds: 5 }), { calls: 2, waits: [5], reasons: [] })
+})
+
+test("PR 파일 조회가 계속 실패하면 기본 세 번만 호출하고 총 20초 대기한 뒤 머지를 막는다", async (t) => {
+  const memory = github({}, apiRows(1))
+  for (let i = 0; i < 3; i++) memory.failNext("pulls.files", { kind: "exit", stderr: "gh: Bad Gateway (HTTP 502)" })
+  assert.deepEqual(await planLookup(setup(t), memory), { calls: 3, waits: [10, 10], reasons: [PLAN_FILES_ERROR] })
+})
+
+test("PR 파일 조회 횟수를 한 번으로 정하면 연결 실패 뒤 기다리지 않고 머지를 막는다", async (t) => {
+  const memory = github({}, apiRows(1)).failNext("pulls.files", { kind: "offline" })
+  assert.deepEqual(await planLookup(setup(t), memory, { retries: 1 }), { calls: 1, waits: [], reasons: [PLAN_FILES_ERROR] })
+})
+
+test("PR 파일 조회 권한이 없거나 일부만 출력하고 실패하거나 행이 잘못되면 그 목록으로 통과시키지 않는다", async (t) => {
+  const repo = setup(t)
+  for (const memory of [
+    github({}, apiRows(1)).failNext("pulls.files", { kind: "exit", stderr: "HTTP 403: Forbidden" }),
+    github({}, apiRows(1)).failNext("pulls.files", { kind: "exit", stdout: JSON.stringify(apiRows(1)[0]), stderr: "HTTP 502" }),
+    github({}, [...apiRows(1), { filename: null }]),
+  ]) {
+    assert.deepEqual(await planLookup(repo, memory), { calls: 1, waits: [], reasons: [PLAN_FILES_ERROR] })
+  }
+})
+
 test("PR 파일이 3000개에 닿으면 git diff 의 전체 목록으로 계획 폴더와 통합 테스트 대상을 본다", async (t) => {
   const repo = capRepo(t)
   const fake = gitOnly([{ args: ["diff", "--name-status", "-M", DIFF_ARG], stdout: nameStatus(GITHUB_PR_FILES_MAX, ["R100\tsrc/billing/Old.ts\tsrc/billing/Extra.ts"]) }])

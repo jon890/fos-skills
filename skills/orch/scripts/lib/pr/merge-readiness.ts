@@ -48,6 +48,7 @@ import { readIssues } from "../board/issues.ts"
 import { acceptsVerifiedCommit } from "./feature-evidence.ts"
 import { apiTarget, checkSnapshot, ghRepoVisibility, readHeadRuns } from "../github/gh.ts"
 import type { CheckSnapshot } from "../github/gh.ts"
+import { ghTransient } from "../launch/launch-retry.ts"
 import { github, renderShape } from "../github/port.ts"
 import type { PrTextKind } from "../github/port.ts"
 import { callerGitSshEnv, git as repoGit, mainCheckout } from "../git.ts"
@@ -519,37 +520,48 @@ async function field(c: ReadContext, jsonField: string, jq: string): Promise<str
 
 type FilesContext = Pick<ReadContext, "target" | "read" | "files" | "filesCapped">
 
-function changedFiles(c: FilesContext): PrFile[] | null {
+function requestFiles(target: PrTarget) {
+  return github().pulls.files(repoRef(target), target.number, "lines")
+}
+
+async function changedFiles(c: FilesContext): Promise<PrFile[] | null> {
   if (c.files !== undefined) return c.files
-  const apiFiles = apiChangedFiles(c)
-  if (apiFiles === null) return (c.files = null)
-  if (apiFiles.length < GITHUB_PR_FILES_MAX) return (c.files = apiFiles)
+  for (let attempt = 1; ; attempt++) {
+    const done = requestFiles(c.target)
+    if (done.ok) return (c.files = completeChangedFiles(c, done.value))
+    // 페이지 일부가 출력된 실패는 불완전한 목록이다. 대기와 호출 횟수는 큐의 필드 조회 설정을 따른다.
+    const { kind, stdout, stderr } = done.failure
+    if (attempt >= (c.read.retries ?? 3) || stdout.trim() || (kind !== "timeout" && kind !== "exit") || ghTransient(stderr, kind)?.cause !== "network") return (c.files = null)
+    await nap(c.read, c.read.retrySeconds ?? 10)
+  }
+}
+
+function completeChangedFiles(c: FilesContext, value: unknown): PrFile[] | null {
+  const apiFiles = apiChangedFiles(value)
+  if (apiFiles === null) return null
+  if (apiFiles.length < GITHUB_PR_FILES_MAX) return apiFiles
   // pulls files 는 3000개에서 잘린다. 같은 목록을 계획 폴더, 통합 테스트, 마이그레이션 검사가 쓴다.
   const full = diffChangedFiles(c)
   if (full === null) {
     c.filesCapped = true
-    return (c.files = null)
+    return null
   }
-  return (c.files = full)
+  return full
 }
 
-function apiChangedFiles(c: FilesContext): PrFile[] | null {
-  const done = github().pulls.files(repoRef(c.target), c.target.number, "lines")
-  if (!done.ok) return null
-  {
-    const files = done.value as unknown[]
-    if (
-      !files.every(
-        (file) =>
-          isObject(file) &&
-          typeof file.filename === "string" &&
-          (file.previous_filename === null || typeof file.previous_filename === "string") &&
-          (file.status === null || typeof file.status === "string"),
-      )
+function apiChangedFiles(files: unknown): PrFile[] | null {
+  if (!Array.isArray(files)) return null
+  if (
+    !files.every(
+      (file) =>
+        isObject(file) &&
+        typeof file.filename === "string" &&
+        (file.previous_filename === null || typeof file.previous_filename === "string") &&
+        (file.status === null || typeof file.status === "string"),
     )
-      return null
-    return files as PrFile[]
-  }
+  )
+    return null
+  return files as PrFile[]
 }
 
 // PR head 를 받은 뒤 origin/<base>...<head> 의 전체 목록. 명령이 실패하거나 상한보다 짧으면 null.
@@ -568,7 +580,8 @@ function vacatedOf(files: PrFile[] | null): string[] | null {
 
 // PR 이 지우거나 옮겨 base 에서 없어지는 경로(core/auto-merge.ts 의 judgeMigrations). 읽지 못하면 null 이다. 상주 루프가 쓴다
 export function readVacatedPaths(target: PrTarget): string[] | null {
-  return vacatedOf(changedFiles({ target, read: {} }))
+  const done = requestFiles(target)
+  return done.ok ? vacatedOf(completeChangedFiles({ target, read: {} }, done.value)) : null
 }
 
 // 계획 폴더를 찾는 규칙은 plan 스킬의 planFolderCandidates 하나다. implementation 이 PR 전에 돌리는 plan_folders.ts 도 같은 함수를 쓴다.
@@ -839,13 +852,13 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   },
   // 바뀐 파일은 REST 로 끝까지 읽는다(gh pr view 의 files 는 100개까지다). 3000개에 닿으면 git diff 로 전체를 구한다.
   // 이름을 바꾼 파일은 옛 경로도 본다. 잘린 목록은 쓰지 않는다.
-  integrationFiles(c) {
-    const files = changedFiles(c)
+  async integrationFiles(c) {
+    const files = await changedFiles(c)
     if (c.filesCapped) return fail(PLAN_FILES_ERROR)
     return files === null ? fail("통합 테스트 대상 파일 조회 실패") : { ok: true, value: files.flatMap((file) => (file.previous_filename ? [file.filename, file.previous_filename] : [file.filename])) }
   },
   async newPlanDirs(c) {
-    const files = changedFiles(c)
+    const files = await changedFiles(c)
     // 같은 파일 목록을 읽지 못한 이유를 통합 테스트 조건이 냈으면 한 번만 알린다.
     if (files === null && c.snapshot.facts.integrationFiles?.ok === false) return { ok: true, value: [] }
     if (files === null) return fail(PLAN_FILES_ERROR)
@@ -877,11 +890,11 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   },
   // gh pr view 의 files 는 100개까지다. 그 개수면 completePullFiles 가 나머지를 다시 읽는다.
   // REST 도 3000개에서 잘린다. 그 개수면 같은 함수가 git diff 로 전체를 읽고, 구하지 못하면 잘린 목록으로 통과시키지 않는다.
-  files(c) {
+  async files(c) {
     if (c.files && c.files.length >= GITHUB_PR_FILES_MAX) return { ok: true, value: addedPaths(pullRequestFiles(c.files)), head: c.target.head }
     if (c.filesCapped) return fail(MIGRATION_FILES_ERROR)
     if (c.read.rest) {
-      const files = changedFiles(c)
+      const files = await changedFiles(c)
       if (c.filesCapped) return fail(MIGRATION_FILES_ERROR)
       const now = files === null ? null : c.read.rest.headNow()
       if (files !== null && now !== null) return { ok: true, value: addedPaths(pullRequestFiles(files)), head: now }
@@ -916,8 +929,8 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     if (listed.code !== 0) return fail("base 마이그레이션 파일 조회 실패")
     return { ok: true, value: listed.stdout.split("\0").filter(Boolean) }
   },
-  vacatedPaths(c) {
-    const paths = vacatedOf(changedFiles(c))
+  async vacatedPaths(c) {
+    const paths = vacatedOf(await changedFiles(c))
     return paths === null ? fail(`마이그레이션 검사: ${VACATED_UNREAD}`) : { ok: true, value: paths }
   },
   // 공개 저장소면 PR 본문(이미 읽은 값), 일반 댓글, 리뷰 본문, 코드 줄 댓글을 본다. 댓글은 끝 페이지까지 캐시 없이 읽는다.
