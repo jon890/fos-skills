@@ -1094,7 +1094,6 @@ export default function Panel() {
         새로고침
       </Button>
       <Select label="저장소" placeholder="저장소 선택" value={selected?.key ?? ""} onChange={(key) => refresh(key)} options={choices.map((row) => ({ value: row.key, label: row.label }))} />
-      <Text muted>창 숨김과 유휴 상태를 알 수 없어 자동 조회가 계속됩니다. 새로고침으로 바로 확인할 수 있습니다.</Text>
       {loading ? (
         <Text>{loading}</Text>
       ) : error ? (
