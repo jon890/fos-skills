@@ -65,10 +65,14 @@ export function cellWidth(text: string): number {
 // 보드 창에서 자를 자리. overview 와 sync-* 는 지금 볼 것 상자부터 맨 아래 단축키 줄까지, progress 는 진행 중 상자의 위 테두리부터 아래 테두리까지다.
 // 대화와 창을 나누는 첫 세로줄 다음 칸이 왼쪽 끝이다. 창이나 상자를 찾지 못하면 오류를 낸다
 // full 과 look-* 은 고치기 전 화면에도 쓰므로 상자 이름을 보지 않고 창에서 글자가 있는 줄을 모두 담는다
-export function cropOf(lines: string[], scene: Scene): Crop {
+export function cropOf(lines: string[], scene: Scene, readyText?: string): Crop {
   const pane = lines.map((text) => (text.includes("│") ? text.slice(text.indexOf("│") + 1) : ""))
   if (scene === "full" || scene.startsWith("look-")) {
-    if (!pane.some((text) => text.includes("작업 중"))) throw new Error("보드가 worker 조회를 마치기 전에 찍혔다. 다시 돌린다")
+    const marker = readyText ?? "작업 중"
+    if (!marker.trim() || !pane.some((text) => text.includes(marker))) {
+      if (readyText !== undefined) throw new Error(`촬영 대기 시간이 끝났지만 보드에 「${marker}」 문구가 없다`)
+      throw new Error("보드가 worker 조회를 마치기 전에 찍혔다. 다시 돌린다")
+    }
     const written = (text: string) => text.trim() !== ""
     const top = pane.findIndex(written)
     const end = pane.findLastIndex(written)
@@ -130,7 +134,7 @@ term.write(Uint8Array.from(atob("${ansi.toString("base64")}"), (c) => c.charCode
 }
 
 // base 아래에 중간 파일을 두고 PNG 를 output 에 쓴다. 찍은 창의 글자를 돌려준다
-export async function draw(base: string, scene: Scene, ansi: Buffer, size: Size, chrome: string, output: string): Promise<string> {
+export async function draw(base: string, scene: Scene, ansi: Buffer, size: Size, chrome: string, output: string, readyText?: string, runBrowser = runChrome): Promise<string> {
   const vendor = join(base, "vendor")
   const page = join(base, `${scene}.html`)
   const html = pageOf(ansi, vendor, size)
@@ -147,12 +151,12 @@ export async function draw(base: string, scene: Scene, ansi: Buffer, size: Size,
     "--force-device-scale-factor=2",
     `--user-data-dir=${join(base, `${scene}-chrome`)}`,
   ]
-  const dom = await runChrome(chrome, [...flags, "--window-size=3000,3000", "--dump-dom", `file://${page}`])
+  const dom = await runBrowser(chrome, [...flags, "--window-size=3000,3000", "--dump-dom", `file://${page}`])
   const found = /<pre id="dump" hidden="">([^<]*)<\/pre>/.exec(dom)
   if (!found) throw new Error("Chrome 이 터미널 화면을 그리지 못했다")
   const dump = JSON.parse(Buffer.from(found[1], "base64").toString("utf8")) as Dump
   if (!dump.font) throw new Error(`글꼴 ${FONT} 이 설치돼 있지 않다. 다른 글꼴로 그리면 칸이 어긋난다`)
-  const crop = cropOf(dump.lines, scene)
+  const crop = cropOf(dump.lines, scene, readyText)
   const cell = dump.w / size.cols
   const row = dump.h / size.rows
   const width = Math.round((crop.right - crop.left) * cell + 2 * PAD)
@@ -165,7 +169,7 @@ export async function draw(base: string, scene: Scene, ansi: Buffer, size: Size,
     html.replace("<div id=t>", () => `${style}<div id=t>`),
   )
   const shot = join(base, `${scene}.png`)
-  await runChrome(chrome, [...flags, `--window-size=${width},${height}`, `--screenshot=${shot}`, `file://${cropped}`])
+  await runBrowser(chrome, [...flags, `--window-size=${width},${height}`, `--screenshot=${shot}`, `file://${cropped}`])
   const image = existsSync(shot) ? readFileSync(shot) : Buffer.alloc(0)
   if (!completePng(image, width * 2, height * 2)) throw new Error("Chrome 이 사진을 끝까지 쓰지 못했다")
   writeFileSync(output, image)

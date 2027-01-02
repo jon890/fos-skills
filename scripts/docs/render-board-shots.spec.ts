@@ -18,7 +18,7 @@ import { useSpawn } from "../lib/spawn.ts"
 import { capture, demoEnv } from "./board-shot/capture.ts"
 import { demoData, type Scene, writeDemo } from "./board-shot/demo.ts"
 import { SYNC_SCENES } from "./board-shot/demo-sync.ts"
-import { cellWidth, completePng, cropOf } from "./board-shot/draw.ts"
+import { cellWidth, completePng, cropOf, draw } from "./board-shot/draw.ts"
 import { respond } from "./board-shot/fake-cli.ts"
 import { main } from "./render-board-shots.ts"
 
@@ -170,6 +170,35 @@ test("보드가 뜨지 않았거나 상자가 화면 밖으로 잘렸으면 사�
   )
 })
 
+test("비교 사진은 기본으로 작업 중 표시를 기다리고 오류 장면은 지정한 오류 문구를 기다린다", () => {
+  const error = "결정 필요 확인 불가"
+  const failed = ["대화│", "    │결정 필요 확인 불가", "    │답변 기록 한도 초과", "    │"]
+  for (const scene of ["full", "look-ask"] as const) {
+    assert.equal(cropOf(SCREEN, scene).end, 9)
+    assert.throws(() => cropOf(failed, scene), /조회를 마치기 전/)
+    assert.deepEqual(cropOf(failed, scene, error), { top: 1, end: 2, left: 5, right: 24 })
+    assert.throws(() => cropOf(SCREEN, scene, error), /결정 필요 확인 불가/)
+  }
+})
+
+test("대기 시간이 끝나도 보드가 조회 중이면 대화에 오류 문구가 있어도 찍지 않는다", () => {
+  const loading = ["결정 필요 확인 불가│조회 중"]
+  assert.throws(() => cropOf(loading, "full"), /조회를 마치기 전/)
+  assert.throws(() => cropOf(loading, "full", "결정 필요 확인 불가"), /결정 필요 확인 불가/)
+})
+
+test("대기 시간이 지난 화면에 지정한 오류가 없으면 촬영 명령을 내리지 않고 사진도 쓰지 않는다", async (t) => {
+  const base = tempDir("board-timeout-", t)
+  const output = join(base, "full.png")
+  const browser = async (_chrome: string, args: string[]) => {
+    assert.ok(args.includes("--dump-dom"))
+    const dump = Buffer.from(JSON.stringify({ font: true, lines: ["대화│조회 중"] })).toString("base64")
+    return `<pre id="dump" hidden="">${dump}</pre>`
+  }
+  await assert.rejects(draw(base, "full", Buffer.alloc(0), { cols: 174, rows: 90 }, "chrome", output, "결정 필요 확인 불가", browser), /대기 시간이 끝났지만.*결정 필요 확인 불가/)
+  assert.equal(existsSync(output), false)
+})
+
 test("Chrome 이 쓰다 만 사진이나 크기가 다른 사진은 받지 않는다", () => {
   const png = Buffer.alloc(64)
   png.write("PNG", 1, "latin1")
@@ -194,6 +223,8 @@ test("문서 사진 자리에 좁은 창을 쓰려 하거나 claude, Chrome 이 
   for (const [argv, reason] of [
     [["--cols", "120"], /--out/],
     [["--look"], /--out/],
+    [["--ready-text", "오류", "--out", "/tmp/x"], /--full 또는 --look/],
+    [["--full", "--out", "/tmp/x", "--ready-text", "  "], /빈 문구/],
     [["--look", "--full", "--out", "/tmp/x"], /하나만/],
     [["--sync", "--look", "--out", "/tmp/x"], /하나만/],
     [["--sync"], /--out/],
