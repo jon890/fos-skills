@@ -8,8 +8,8 @@ import { checkSummary, mergeLine, verificationOf, CLOUD_STATES, PROBLEMS, stuckP
 import { createHash } from "node:crypto"
 import { pullFailure, failedCheck, syncSummary, cardData, sharedWaits, blockedPulls } from "../../../../../modules/work-board/view/index.ts"
 import { isStuckPull, pullDetails } from "../../../../../modules/work-board/view/pull-visibility.ts"
-import { commandText, readPressSignal } from "../board/approvals.ts"
-import { approvalRefusal, belongsToRepo, runtimeApprovals, unsafeDetails } from "./approval/runtime.ts"
+import { commandText } from "../board/approvals.ts"
+import { approvalRefusal, belongsToRepo, pressDelivery, runtimeApprovals, unsafeDetails } from "./approval/runtime.ts"
 import { readPreview } from "./preview/read.ts"
 import type { Decision } from "../../../../../modules/work-board/panel.ts"
 import { parentPort, workerData } from "node:worker_threads"
@@ -109,12 +109,12 @@ function results(target: Target): Results {
   const recent = decisions.filter((entry) => entry.press).sort((a, b) => Date.parse(b.press!.at) - Date.parse(a.press!.at))[0]
   for (const entry of decisions) {
     if (entry.state === "open") continue
-    const delivery = entry === recent ? (readPressSignal(entry) ? "전달 확인" : "전달 확인 중") : ""
+    const delivery = entry === recent ? pressDelivery(entry) : null
     lines.push({
-      pendingDelivery: entry === recent && delivery === "전달 확인 중",
+      pendingDelivery: delivery === "pending",
       label: statesByCard[entry.state],
       title: show(entry.title) + " · v" + entry.version,
-      detail: [show(entry.note), delivery].filter(Boolean).join("\n"),
+      detail: [show(entry.note), delivery === "confirmed" ? "전달 확인" : delivery === "pending" ? "전달 확인 중" : ""].filter(Boolean).join("\n"),
       tone: "neutral",
     })
   }
